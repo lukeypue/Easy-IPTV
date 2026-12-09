@@ -2539,13 +2539,17 @@ private fun chIndexOf(channels: List<LiveChannel>, target: LiveChannel): Int =
 private fun tsUrl(url: String): String =
     if (url.endsWith(".m3u8")) url.removeSuffix(".m3u8") + ".ts" else url
 
-// ZAKO_V437_WEAK_CHANNEL_CORE: Steady mode uses the provider's HLS form when
-// available. HLS segment retries tolerate bursty/overloaded sports feeds much
-// better than a single long MPEG-TS socket. If HLS is rejected, Playback falls
-// back to classic TS automatically for that channel.
-private fun hlsUrl(url: String): String = when {
-    url.endsWith(".ts", ignoreCase = true) -> url.dropLast(3) + ".m3u8"
-    else -> url
+/** Only the app's own Xtream channel IDs have a known alternate playlist form. */
+internal fun alternativeLivePlaylist(prefs: SharedPreferences, url: String): String? {
+    if (prefs.getBoolean("live_smooth", false)) return null
+    val playlist = PlaylistStore.load(prefs).getOrNull(PlaylistStore.activeIndex(prefs)) ?: return null
+    if (playlist.type != "xtream") return null
+    val base = XtreamSource.normalizeHost(playlist.host)
+    val prefix = "$base/live/${playlist.user}/${playlist.pass}/"
+    if (!url.startsWith(prefix) || !url.endsWith(".ts")) return null
+    val id = url.removePrefix(prefix).removeSuffix(".ts")
+    if (id.isEmpty() || !id.all { it in '0'..'9' }) return null
+    return "$prefix$id.m3u8"
 }
 
 private fun liveAutoUrl(prefs: SharedPreferences, url: String): String = url
@@ -3124,6 +3128,9 @@ object Playback {
     // Decoder counters track rendered output, not screenshots or screen pixels.
     private val videoHealth = VideoHealthMonitor()
     private val liveProgress = LiveProgressMonitor()
+    private var directPlaybackAdvanced = false
+    private var alternatePlaylist: String? = null
+    private var alternateAttempted = false
     private val videoHealthHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var videoHealthRunning = false
     private var videoHealthSession = 0L
@@ -3230,15 +3237,29 @@ object Playback {
             // erase failures. Genuinely audio-only streams earn a fresh budget
             // after sustained READY position progress without needing a surface.
             noteAudioPlaybackProgress(now, playingReady && isAudioOnly(p), position)
+            val direct = simpleRaw && !Timeshift.active
+            if (direct && playingReady && position >= 1_000L) directPlaybackAdvanced = true
+            val stalledAfterMs = when {
+                !direct || !directPlaybackAdvanced || dualDeliveryObservationPending() -> 20_000L
+                isSmoothDirectLive() -> 4_000L
+                else -> 8_000L
+            }
             val progressStalled = liveProgress.sample(now, videoHealthSession,
                 view != null && p.playWhenReady && !pausePreparing &&
                     p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
                     (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING),
-                position, p.totalBufferedDuration)
+                position, p.totalBufferedDuration, stalledAfterMs)
             if (recover || progressStalled) {
                 StabilityCore.note("live_stall_recover clock=$progressStalled state=${p.playbackState} buffered=${p.totalBufferedDuration} direct=$directLive temporary=${Timeshift.active} mime=${p.videoFormat?.sampleMimeType}")
                 if (p.playWhenReady && !recoverSmoothLive(p, pictureStalled = recover) &&
                     !recoverTemporaryLive(resetDecoder = recover)) {
+                    if (progressStalled && !recover && directPlaybackAdvanced && !alternateAttempted) {
+                        alternateAttempted = true
+                        val channel = queue.getOrNull(currentIdxC.intValue)
+                        if (channel != null) alternatePlaylist = prefsRef?.let { alternativeLivePlaylist(it, channel.url) }
+                    } else if (progressStalled) {
+                        alternatePlaylist = null
+                    }
                     zapTo(currentIdxC.intValue, preserveDirect = true)
                 }
             }
@@ -3275,6 +3296,7 @@ object Playback {
         pauseResumeRequested = keepPlaying
         simpleRaw = false
         directLive = false
+        alternatePlaylist = null
         stopGovernor()
         p.stop()
         p.clearMediaItems()
@@ -3648,6 +3670,12 @@ object Playback {
             StabilityCore.note("smooth_live_advance")
             p.seekToDefaultPosition()
             p.prepare()
+        } else if (!pictureStalled && directPlaybackAdvanced && p.playWhenReady &&
+            (p.duration == C.TIME_UNSET || p.isCurrentWindowLive) && playbackRetryDelay() != null) {
+            // A raw live feed has no seekable edge. Reopen the selected URL once
+            // per advancing connection, even when the old socket never closes.
+            StabilityCore.note("smooth_live_reconnect attempt=$retriesP")
+            zapTo(currentIdxC.intValue, preserveDirect = true)
         } else {
             StabilityCore.note("smooth_live_no_forward_position")
             p.stop()
@@ -3659,6 +3687,11 @@ object Playback {
 
     private fun scheduleLiveRecovery(p: ExoPlayer, reason: String, seekLiveWindow: Boolean = false) {
         if (backgroundSuspended || recoverSmoothLive(p)) return
+        if (alternatePlaylist != null && !directPlaybackAdvanced) {
+            alternatePlaylist = null
+            zapTo(currentIdxC.intValue, preserveDirect = true)
+            return
+        }
         val wait = playbackRetryDelay()
         StabilityCore.note("live_reconnect reason=$reason attempt=$retriesP exhausted=${wait == null}")
         if (wait == null) return
@@ -4005,6 +4038,8 @@ object Playback {
             // strikes from the previous channel must never carry over.
             liveFails = 0
             retriesP = 0
+            alternatePlaylist = null
+            alternateAttempted = false
             videoHealthSession++
         }
         playbackGen++
@@ -4019,6 +4054,7 @@ object Playback {
         currentIdxC.intValue = i
         val recovery = preserveDirect && !Timeshift.active && everReadyC.value
         directTuneFirstFrameAtMs = C.TIME_UNSET
+        directPlaybackAdvanced = false
         everReadyC.value = recovery
         videoFpsC.floatValue = 0f
         streamDeadC.value = false
@@ -4043,14 +4079,13 @@ object Playback {
         if (!preserveDirect) streamQuality.reset(p)
         streamHealth.reset()
         val policy = StreamBufferPolicy.from(prefsRef ?: return)
+        val playbackUrl = alternatePlaylist ?: ch.url
         val item = MediaItem.Builder()
             .setTag(if (recovery) LIVE_RECOVERY_BUFFER_TAG else LIVE_BUFFER_TAG)
             .setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
                 .setTargetOffsetMs(policy.rebufferMs.toLong() * 2)
                 .setMinPlaybackSpeed(1.0f).setMaxPlaybackSpeed(1.0f).build())
-            // Direct playback honors the supplied transport. A playlist URL is
-            // not proof that an equivalent raw .ts endpoint exists.
-            .setUri(Uri.parse(ch.url))
+            .setUri(Uri.parse(playbackUrl))
             .setMediaMetadata(MediaMetadata.Builder().setTitle(ch.name).build())
             .build()
         val prefs = prefsRef ?: return
@@ -4059,7 +4094,7 @@ object Playback {
         val trial = synchronized(DownloadService.dispatchLock) {
             val backgroundSlots = (if (Recorder.activeName.value != null) maxOf(1, ProviderStreams.recordingSlots()) else 0) +
                 ProviderStreams.downloadSlots(ctx, prefs)
-            val plan = planDualStreamTrial(prefs, ch.url, backgroundSlots)
+            val plan = planDualStreamTrial(prefs, playbackUrl, backgroundSlots)
             dualStreamStatus = plan.status
             val factory = trialPlainDataFactory
             if (plan.active && factory != null) {
@@ -4083,6 +4118,19 @@ object Playback {
         // fallback must not look like a new user Pause and start another writer.
         p.playWhenReady = startPlaying
         p.prepare()
+        if (alternatePlaylist != null) {
+            // An unsupported endpoint can hang without returning an error.
+            // Keep a slow but filling playlist, otherwise restore the original feed.
+            val tune = playbackGen
+            videoHealthHandler.postDelayed({
+                if (tune == playbackGen && player === p && liveMode && simpleRaw && !backgroundSuspended &&
+                    p.playWhenReady && !directPlaybackAdvanced && p.totalBufferedDuration == 0L &&
+                    p.playbackState == Player.STATE_BUFFERING && alternatePlaylist != null) {
+                    alternatePlaylist = null
+                    zapTo(currentIdxC.intValue, preserveDirect = true)
+                }
+            }, 10_000L)
+        }
         // Remember this channel for next app start.
         prefsRef?.edit()
             ?.putString("last_live_name", ch.name)
@@ -5178,7 +5226,7 @@ fun SettingsPane(prefs: SharedPreferences, onModeChanged: () -> Unit) {
                 colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = Ink, checkedTrackColor = MenuVioletSelected)
             )
         }
-        Text("Plays close to the live edge with a single connection and no added startup or recovery wait. If the feed stops, Smooth can jump forward when the provider exposes a newer position. Otherwise it offers Try again. Your buffer and trial settings apply when Smooth is off.",
+        Text("Plays close to the live edge with a single connection and no added startup or recovery wait. If playback stalls, Smooth jumps forward or reconnects to the same live channel. You may miss part of the show. Your buffer and trial settings apply when Smooth is off.",
             fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
 
         var dualTrial by remember { mutableStateOf(prefs.getBoolean("dual_stream_trial", false)) }
@@ -5211,7 +5259,7 @@ fun SettingsPane(prefs: SharedPreferences, onModeChanged: () -> Unit) {
         Text("Stream buffer", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Refill goal while watching, separate from the startup cushion below. Use 60 seconds with a 20–30 second cushion. Real time removes deliberate startup/recovery waits; the decoder still buffers some data. Higher goals cannot fix a feed that delivers video too slowly.",
+            "Refill goal while watching, separate from the startup cushion below. Use 60 seconds with a 20–30 second cushion. Real time removes deliberate startup/recovery waits; the decoder still buffers some data. Auto lowers quality as the reserve drains and raises it after recovery when the provider offers multiple qualities.",
             fontSize = 12.sp, color = Muted
         )
         Spacer(Modifier.height(10.dp))

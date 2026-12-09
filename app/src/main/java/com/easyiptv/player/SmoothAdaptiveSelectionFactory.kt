@@ -14,6 +14,7 @@ internal class SmoothAdaptiveSelectionFactory(
     private val smoothEnabled: () -> Boolean
 ) : ExoTrackSelection.Factory {
     private val defaultFactory = AdaptiveTrackSelection.Factory()
+    private val bufferedFactory = BufferedLiveSelectionFactory()
     private val smoothFactory = AdaptiveTrackSelection.Factory(3000, 5000, 5000, 0.7f)
 
     override fun createTrackSelections(
@@ -22,12 +23,16 @@ internal class SmoothAdaptiveSelectionFactory(
         mediaPeriodId: MediaPeriodId,
         timeline: Timeline
     ): Array<ExoTrackSelection?> {
-        val smoothLive = smoothEnabled() && !timeline.isEmpty && run {
+        val tag = if (timeline.isEmpty) null else {
             val period = timeline.getPeriodByUid(mediaPeriodId.periodUid, Timeline.Period())
             timeline.getWindow(period.windowIndex, Timeline.Window())
-                .mediaItem.localConfiguration?.tag == LIVE_BUFFER_TAG
+                .mediaItem.localConfiguration?.tag
         }
-        val factory = if (smoothLive) smoothFactory else defaultFactory
+        val factory = when {
+            tag != LIVE_BUFFER_TAG && tag != LIVE_RECOVERY_BUFFER_TAG -> defaultFactory
+            smoothEnabled() -> smoothFactory
+            else -> bufferedFactory
+        }
         return factory.createTrackSelections(definitions, bandwidthMeter, mediaPeriodId, timeline)
     }
 }

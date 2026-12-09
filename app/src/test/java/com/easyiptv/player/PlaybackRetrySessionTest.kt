@@ -41,6 +41,34 @@ class PlaybackRetrySessionTest {
         } finally { Playback.releaseAll() }
     }
 
+    @Test fun interruptedRawLiveReopensOnlyAfterPlaybackAdvanced() {
+        prefs.edit().clear().putBoolean("live_smooth", true).commit()
+        val uri = "http://127.0.0.1:9/live.ts"
+        try {
+            val player = Playback.open(ctx, prefs, listOf(Playable("Live", uri, true)), 0, null, false)
+            val advanced = Playback.javaClass.getDeclaredField("directPlaybackAdvanced").apply { isAccessible = true }
+            advanced.setBoolean(Playback, true)
+            val recover = Playback.javaClass.getDeclaredMethod("recoverSmoothLive",
+                androidx.media3.exoplayer.ExoPlayer::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            recover.invoke(Playback, player, false)
+            assertFalse(Playback.streamDeadC.value)
+            assertFalse(advanced.getBoolean(Playback))
+            assertEquals(uri, player.currentMediaItem?.localConfiguration?.uri.toString())
+            assertTrue(player.playWhenReady)
+        } finally { Playback.releaseAll() }
+    }
+
+    @Test fun alternatePlaylistOnlyAppliesToThisXtreamAccountsOwnLiveIds() {
+        val url = "https://example.org/live/user/pass/42.ts"
+        prefs.edit().clear().putString("playlists",
+            """[{"type":"xtream","host":"https://example.org","user":"user","pass":"pass"}]""").commit()
+        assertEquals("https://example.org/live/user/pass/42.m3u8", alternativeLivePlaylist(prefs, url))
+        assertNull(alternativeLivePlaylist(prefs, url + "?token=abc"))
+        assertNull(alternativeLivePlaylist(prefs, url.replace("user", "other")))
+        prefs.edit().putBoolean("live_smooth", true).commit()
+        assertNull(alternativeLivePlaylist(prefs, url))
+    }
+
     @Test fun smoothDoesNotReopenAFiniteFeedAfterPlayback() {
         prefs.edit().putBoolean("live_smooth", true).commit()
         try {

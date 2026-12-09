@@ -11,14 +11,16 @@ internal class LiveProgressMonitor {
     private var recoveries=0
     private var healthySince=-1L
 
-    fun sample(nowMs: Long, generation: Long, eligible: Boolean, positionMs: Long, bufferMs: Long): Boolean {
+    @JvmOverloads
+    fun sample(nowMs: Long, generation: Long, eligible: Boolean, positionMs: Long, bufferMs: Long,
+               stalledAfterMs: Long = 20_000L): Boolean {
         if(session!=generation) {
             session=generation; recoveries=0; lastRecovery=Long.MIN_VALUE
             progressAt=-1L; position=-1L; buffer=-1L; healthySince=-1L
         }
         if(!eligible) { progressAt=-1L; position=-1L; buffer=-1L; healthySince=-1L; return false }
         val advancing=positionMs>position && position>=0
-        if(progressAt<0 || advancing || bufferMs>buffer+200 || positionMs<position) {
+        if(progressAt<0 || advancing || bufferMs>buffer || positionMs<position) {
             progressAt=nowMs
             if(advancing) {
                 if(healthySince<0) healthySince=nowMs
@@ -26,7 +28,7 @@ internal class LiveProgressMonitor {
             } else healthySince=-1L
         } else healthySince=-1L
         position=positionMs; buffer=bufferMs
-        if(nowMs-progressAt<20_000 || recoveries>=2 ||
+        if(nowMs-progressAt<stalledAfterMs || recoveries>=2 ||
             (lastRecovery!=Long.MIN_VALUE && nowMs-lastRecovery<30_000)) return false
         recoveries++; lastRecovery=nowMs; progressAt=nowMs
         return true

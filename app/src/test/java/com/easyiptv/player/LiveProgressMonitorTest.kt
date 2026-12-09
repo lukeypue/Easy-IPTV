@@ -39,4 +39,13 @@ class LiveProgressMonitorTest {
         assertFalse(sample(m,100_000,0)); assertFalse(sample(m,200_000,0))
         assertFalse(sample(m,210_000,0,generation=2)); assertTrue(sample(m,230_000,0,generation=2))
     }
+
+    @Test fun quickRecoveryWaitsForBothTheClockAndRefillToStop() {
+        val monitor = LiveProgressMonitor()
+        assertFalse(monitor.sample(0, 1, true, 30_000, 0, 4_000))
+        assertFalse(monitor.sample(2_000, 1, true, 30_000, 80, 4_000))
+        assertFalse(monitor.sample(4_000, 1, true, 30_000, 80, 4_000))
+        assertTrue(monitor.sample(6_000, 1, true, 30_000, 80, 4_000))
+        assertFalse(monitor.sample(10_000, 1, true, 30_000, 80, 4_000))
+    }
 }

@@ -80,6 +80,43 @@ class SmoothAdaptiveSelectionTest {
         assertEquals(480, selection.selectedFormat.height)
     }
 
+    @Test fun drainingReserveStepsDownEvenWhenBandwidthEstimateIsStale() {
+        for (tag in listOf(LIVE_BUFFER_TAG, LIVE_RECOVERY_BUFFER_TAG)) {
+            val meter = ControlledBandwidthMeter(8_000_000L)
+            val selection = selection(factory { false }, meter, timeline(tag))
+            fun sample(position: Long, reserve: Long, height: Int) {
+                update(selection, reserve * 1_000_000L, position * 1_000_000L)
+                assertEquals(height, selection.selectedFormat.height)
+            }
+            sample(0, 20, 1080)
+            sample(4, 19, 1080)
+            sample(8, 18, 720)
+            sample(12, 16, 720)
+            sample(16, 14, 480)
+            sample(18, 15, 480)
+            sample(20, 16, 480)
+            sample(22, 17, 1080)
+        }
+    }
+
+    @Test fun bufferedLiveRespondsToBandwidthLossWithThirtySecondsRemaining() {
+        val meter = ControlledBandwidthMeter(8_000_000L)
+        val selection = selection(factory { false }, meter, timeline(LIVE_BUFFER_TAG))
+        update(selection, 31_000_000L)
+        meter.estimate = 600_000L
+        update(selection, 30_000_000L, 2_000_000L)
+        assertEquals(480, selection.selectedFormat.height)
+    }
+
+    @Test fun smoothRetuneKeepsTheShortUpshiftGate() {
+        val meter = ControlledBandwidthMeter(600_000L)
+        val selection = selection(factory { true }, meter, timeline(LIVE_RECOVERY_BUFFER_TAG))
+        update(selection, 3_000_000L)
+        meter.estimate = 8_000_000L
+        update(selection, 4_000_000L)
+        assertEquals(1080, selection.selectedFormat.height)
+    }
+
     @Test fun vodWithSmoothEnabledKeepsDefaultTenSecondUpshiftGate() {
         assertDefaultUpshiftGate(factory { true }, timeline(tag = null, live = false))
     }
@@ -171,9 +208,9 @@ class SmoothAdaptiveSelectionTest {
             arrayOf(definition), meter, MediaPeriodId(periodUid), timeline)[0]).also { it.enable() }
     }
 
-    private fun update(selection: ExoTrackSelection, bufferedUs: Long) {
+    private fun update(selection: ExoTrackSelection, bufferedUs: Long, positionUs: Long = 0L) {
         selection.updateSelectedTrack(
-            /* playbackPositionUs = */ 0L,
+            positionUs,
             bufferedUs,
             // No live-edge relaxation: this isolates the configured buffer gate.
             /* availableDurationUs = */ C.TIME_UNSET,
