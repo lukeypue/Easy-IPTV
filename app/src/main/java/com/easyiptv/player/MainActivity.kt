@@ -3096,6 +3096,8 @@ object Playback {
     @Volatile private var dualStreamSession: DualHlsDataSourceFactory? = null
     private var trialPlainDataFactory: androidx.media3.datasource.DataSource.Factory? = null
 
+    internal fun trialCopyStats() = dualStreamSession?.copyStats()
+
     internal fun dualDeliveryObservationPending(): Boolean = dualStreamSession?.isDeliveryObservationPending == true
 
     private fun closeDualStreamTrial() {
@@ -3112,6 +3114,7 @@ object Playback {
     private var smoothProgressiveSources: androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory? = null
     private var standardMediaSources: androidx.media3.exoplayer.source.DefaultMediaSourceFactory? = null
     private var tolerantTsMediaSources: androidx.media3.exoplayer.source.DefaultMediaSourceFactory? = null
+    private var directTsSources: androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory? = null
     private var liveDvrMediaSources: androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory? = null
     // Unknown-length progressive retries can silently reopen the source at byte zero.
     private val appControlledProgressiveRecovery = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
@@ -3130,11 +3133,12 @@ object Playback {
     private val liveProgress = LiveProgressMonitor()
     private var directPlaybackAdvanced = false
     private var alternatePlaylist: String? = null
+    private var triedFreshFeed = false
     private var alternateAttempted = false
     private val videoHealthHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var videoHealthRunning = false
     private var videoHealthSession = 0L
-    private var directTuneFirstFrameAtMs = C.TIME_UNSET
+    private var directTuneStartedAtMs = C.TIME_UNSET
     private var vodPictureRecoverySession = Long.MIN_VALUE
     private var smoothPictureRetuneSession = Long.MIN_VALUE
     private var observedVideoCounters: androidx.media3.exoplayer.DecoderCounters? = null
@@ -3210,8 +3214,8 @@ object Playback {
             val eligible = view != null && counters != null && playingReady &&
                 p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) &&
                 (renderedFrames > 0L || p.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO))
-            val settling = liveMode && simpleRaw && directTuneFirstFrameAtMs != C.TIME_UNSET &&
-                now - directTuneFirstFrameAtMs < 20_000L
+            val settling = liveMode && simpleRaw && directTuneStartedAtMs != C.TIME_UNSET &&
+                now - directTuneStartedAtMs < 120_000L
             val position = p.currentPosition
             val recover = videoHealth.sample(now, videoHealthSession, eligible, position,
                 renderedFrames, quickConfirmation = settling || !liveMode)
@@ -3219,6 +3223,7 @@ object Playback {
             if (videoHealth.stableProgressMs >= 60_000L) {
                 vodPictureRecoverySession = Long.MIN_VALUE
                 smoothPictureRetuneSession = Long.MIN_VALUE
+                triedFreshFeed = false
             }
             if (!liveMode) {
                 if (recover && vodPictureRecoverySession != videoHealthSession) {
@@ -3253,7 +3258,9 @@ object Playback {
                 StabilityCore.note("live_stall_recover clock=$progressStalled state=${p.playbackState} buffered=${p.totalBufferedDuration} direct=$directLive temporary=${Timeshift.active} mime=${p.videoFormat?.sampleMimeType}")
                 if (p.playWhenReady && !recoverSmoothLive(p, pictureStalled = recover) &&
                     !recoverTemporaryLive(resetDecoder = recover)) {
-                    if (progressStalled && !recover && directPlaybackAdvanced && !alternateAttempted) {
+                    if (progressStalled && !recover && directPlaybackAdvanced && !triedFreshFeed && alternatePlaylist == null) {
+                        triedFreshFeed = true
+                    } else if (progressStalled && !recover && triedFreshFeed && !alternateAttempted) {
                         alternateAttempted = true
                         val channel = queue.getOrNull(currentIdxC.intValue)
                         if (channel != null) alternatePlaylist = prefsRef?.let { alternativeLivePlaylist(it, channel.url) }
@@ -3263,7 +3270,7 @@ object Playback {
                     zapTo(currentIdxC.intValue, preserveDirect = true)
                 }
             }
-            if (videoHealthRunning) videoHealthHandler.postDelayed(this, if (settling) 1_000L else 2_000L)
+            if (videoHealthRunning) videoHealthHandler.postDelayed(this, if (settling && now - directTuneStartedAtMs < 20_000L) 1_000L else 2_000L)
         }
     }
 
@@ -3439,8 +3446,13 @@ object Playback {
             plainMediaData.createDataSource().also { it.addTransferListener(streamHealth.newTransferListener()) }
         }
 
-        // Normal/live uses the cheap extractor path. Only MPEG-TS VOD gets the
-        // more tolerant (and more CPU-expensive) parser used for malformed files.
+        // Some H.264 transport streams omit access-unit delimiters. Detect frame
+        // boundaries when joining mid-program, still requiring a sync frame.
+        directTsSources = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(mediaData,
+            androidx.media3.extractor.DefaultExtractorsFactory()
+                .setTsSubtitleFormats(tsCaptionFormats)
+                .setTsExtractorFlags(androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS))
+            .setLoadErrorHandlingPolicy(appControlledProgressiveRecovery)
         standardMediaSources = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(mediaData, extractors)
             .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(8))
         if (prefs.getBoolean("live_smooth", false)) {
@@ -3545,13 +3557,6 @@ object Playback {
             override fun onRenderedFirstFrame() {
                 if (!liveMode) return
                 StabilityCore.note("live_first_frame pos=${p.currentPosition} buffered=${p.totalBufferedDuration} mime=${p.videoFormat?.sampleMimeType}")
-                if (simpleRaw && directTuneFirstFrameAtMs == C.TIME_UNSET) {
-                    directTuneFirstFrameAtMs = android.os.SystemClock.elapsedRealtime()
-                    if (videoHealthRunning) {
-                        videoHealthHandler.removeCallbacks(videoHealthTick)
-                        videoHealthHandler.post(videoHealthTick)
-                    }
-                }
             }
 
             override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
@@ -4039,6 +4044,7 @@ object Playback {
             liveFails = 0
             retriesP = 0
             alternatePlaylist = null
+            triedFreshFeed = false
             alternateAttempted = false
             videoHealthSession++
         }
@@ -4053,7 +4059,7 @@ object Playback {
         liveProviderReserved = true
         currentIdxC.intValue = i
         val recovery = preserveDirect && !Timeshift.active && everReadyC.value
-        directTuneFirstFrameAtMs = C.TIME_UNSET
+        directTuneStartedAtMs = android.os.SystemClock.elapsedRealtime()
         directPlaybackAdvanced = false
         everReadyC.value = recovery
         videoFpsC.floatValue = 0f
@@ -4109,7 +4115,10 @@ object Playback {
             p.setMediaSource(source)
         } else {
             val smoothSources = smoothProgressiveSources
-            if (isSmoothDirectLive() && smoothSources != null &&
+            val directTs = directTsSources
+            if (directTs != null && Uri.parse(playbackUrl).lastPathSegment?.endsWith(".ts", ignoreCase = true) == true) {
+                p.setMediaSource(directTs.createMediaSource(item))
+            } else if (isSmoothDirectLive() && smoothSources != null &&
                 androidx.media3.common.util.Util.inferContentType(Uri.parse(ch.url)) == C.CONTENT_TYPE_OTHER) {
                 p.setMediaSource(smoothSources.createMediaSource(item))
             } else p.setMediaItem(item)
@@ -4362,6 +4371,7 @@ object Playback {
         streamDeadC.value = false
         everReadyC.value = false
         videoFpsC.floatValue = 0f
+        directTsSources = null
         standardMediaSources = null
         tolerantTsMediaSources = null
         liveDvrMediaSources = null
@@ -5254,7 +5264,7 @@ fun SettingsPane(prefs: SharedPreferences, onModeChanged: () -> Unit) {
                 }
             }
         }
-        Text("Experimental. Uses up to the free slots in your provider limit, with at least two required. Compatible HLS feeds can race copies of each segment and repair missing bytes when the server verifies a match. This uses extra data and can add live delay. Smooth and raw feeds use one stream. Stream health shows the active mode.",
+        Text("Experimental. Uses up to the free slots in your provider limit, with at least two required. Compatible HLS feeds can race copies of each segment and repair missing bytes when the server verifies a match. This uses extra data and can add live delay. Smooth and raw feeds use one stream. Open Stream health to see bytes received and used from each copy.",
             fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
         Text("Stream buffer", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
         Spacer(Modifier.height(4.dp))

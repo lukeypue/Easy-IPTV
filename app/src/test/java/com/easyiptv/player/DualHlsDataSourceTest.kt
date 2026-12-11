@@ -74,6 +74,10 @@ class DualHlsDataSourceTest {
             factory(copies = 3).use {
                 assertArrayEquals("third-copy".toByteArray(), load(it.media(), spec(server.url)))
                 assertEquals(3, server.requests.size)
+                val copies = it.value.copyStats()
+                assertEquals(listOf(1L, 1L, 1L), copies.map { copy -> copy.requests })
+                assertEquals(1L, copies.sumOf { copy -> copy.segmentsUsed })
+                assertEquals(10L, copies.sumOf { copy -> copy.delivered })
                 assertEquals(0, it.base.opens.get())
             }
         }
@@ -94,6 +98,10 @@ class DualHlsDataSourceTest {
                 assertArrayEquals("first-video".toByteArray(), load(it.media(), spec(server.url)))
                 assertEquals(3, server.requests.size)
                 assertEquals(11, it.meters.single().bytes.get())
+                val copies = it.value.copyStats()
+                assertEquals(11L, copies.sumOf { copy -> copy.received })
+                assertEquals(11L, copies.single { copy -> copy.repairsUsed == 1L }.delivered)
+                assertEquals(1L, copies.sumOf { copy -> copy.segmentsUsed })
             }
         }
     }
@@ -562,7 +570,7 @@ class DualHlsDataSourceTest {
         return FactoryHandle(factory, base, meters)
     }
 
-    private class FactoryHandle(val value: HlsDataSourceFactory, val base: TrackingFactory, val meters: List<Meter>) : AutoCloseable {
+    private class FactoryHandle(val value: DualHlsDataSourceFactory, val base: TrackingFactory, val meters: List<Meter>) : AutoCloseable {
         fun media() = value.createDataSource(C.DATA_TYPE_MEDIA)
         override fun close() = (value as AutoCloseable).close()
     }

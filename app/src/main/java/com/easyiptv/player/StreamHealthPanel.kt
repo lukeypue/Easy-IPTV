@@ -44,6 +44,7 @@ private data class PanelObservation(
     val stalls: String,
     val status: String,
     val dualStatus: String,
+    val trialCopies: List<DualHlsDataSourceFactory.CopyStats>?,
     val qualityNote: String,
     val canLimit: Boolean,
     val limited: Boolean,
@@ -62,6 +63,7 @@ internal fun StreamHealthDialog(onClose: () -> Unit) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val lineStep = with(LocalDensity.current) { 56.dp.toPx() }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val maxTextHeight = LocalConfiguration.current.screenHeightDp.dp * .55f
     LaunchedEffect(refresh) {
         var previousCounters: DecoderCounters? = null
@@ -108,11 +110,12 @@ internal fun StreamHealthDialog(onClose: () -> Unit) {
                 fun rate(value: Long) = String.format(Locale.US, "%.2f Mbps", value / 1_000_000.0)
                 val measured = transfer.receivedBitsPerSecond?.takeIf { transfer.bytesReceived > 0 || transfer.activeTransfers > 0 }
                 val stats = Playback.streamStats?.playbackStats
+                val copies = Playback.trialCopyStats()
                 observation = PanelObservation(
                     channel = Playback.queue.getOrNull(Playback.currentIdxC.intValue)?.name ?: "Current playback",
                     assessment = assessment,
                     incoming = if (local) "Unavailable during local/pause playback" else measured?.let {
-                        rate(it) + if (Playback.providerConnectionSlots() == 2) " useful segment payload" else " received recently"
+                        rate(it) + if (copies != null) " useful segment payload" else " received recently"
                     } ?: "Measuring…",
                     demand = demand?.let { rate(it) + " advertised" } ?: "Not advertised by this channel",
                     buffer = String.format(Locale.US, "%.1f seconds ahead", player.totalBufferedDuration.coerceAtLeast(0) / 1000.0),
@@ -133,6 +136,7 @@ internal fun StreamHealthDialog(onClose: () -> Unit) {
                         else -> "Waiting for playback"
                     },
                     dualStatus = Playback.dualStreamStatus,
+                    trialCopies = copies,
                     qualityNote = when {
                         selectedVideo.isEmpty() -> "Quality options are not known yet."
                         limited -> "720p limit requested. The picture above shows the quality currently playing."
@@ -188,6 +192,13 @@ internal fun StreamHealthDialog(onClose: () -> Unit) {
                     HealthField("Recent frame drops", item.drops)
                     HealthField("Rebuffering this playback", item.stalls)
                     HealthField("Dual Stream Trial", item.dualStatus)
+                    item.trialCopies?.let { copies ->
+                        copies.forEachIndexed { index, copy ->
+                            fun size(bytes: Long) = android.text.format.Formatter.formatShortFileSize(context, bytes)
+                            HealthField("Stream ${index + 1}", "${copy.requests} segment requests • ${size(copy.received)} received • ${size(copy.delivered)} sent to player • ${copy.segmentsUsed} segments used")
+                        }
+                        HealthField("Verified repairs", "${copies.sumOf { it.repairsUsed }} repaired segments used this connection")
+                    }
                     Text(item.qualityNote, color = healthInk, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
                     Text("These measurements cannot prove provider server load or rule out an upstream feed problem. No extra stream connection is opened.", color = healthMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
                 }

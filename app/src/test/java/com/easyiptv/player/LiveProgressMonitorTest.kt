@@ -48,4 +48,12 @@ class LiveProgressMonitorTest {
         assertTrue(monitor.sample(6_000, 1, true, 30_000, 80, 4_000))
         assertFalse(monitor.sample(10_000, 1, true, 30_000, 80, 4_000))
     }
+
+    @Test fun oscillatingReserveCannotPostponeRecoveryWithStoppedClock() {
+        val monitor = LiveProgressMonitor()
+        listOf(0L, 80L, 0L, 80L, 0L).forEachIndexed { second, reserve ->
+            assertFalse(monitor.sample(second * 1_000L, 1, true, 30_000L, reserve, 4_000L))
+        }
+        assertTrue(monitor.sample(5_000L, 1, true, 30_000L, 80L, 4_000L))
+    }
 }

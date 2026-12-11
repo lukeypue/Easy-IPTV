@@ -6,6 +6,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.hls.HlsDataSourceFactory
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
@@ -39,6 +40,24 @@ internal class DualHlsDataSourceFactory(
     private val lifecycle = Any()
     private val sessions = mutableSetOf<Session>()
     init { require(copyCount in 2..3) }
+
+    data class CopyStats(var requests: Long = 0, var received: Long = 0, var delivered: Long = 0,
+                         var segmentsUsed: Long = 0, var repairsUsed: Long = 0)
+
+    private val totals = Array(copyCount) { CopyStats() }
+
+    fun copyStats(): List<CopyStats> = synchronized(totals) {
+        totals.map { it.copy() }
+    }
+
+    private fun countResponse(input: InputStream, index: Int): InputStream =
+        object : FilterInputStream(input) {
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                val count = super.read(bytes, offset, length)
+                if (count > 0) synchronized(totals) { totals[index].received += count.toLong() }
+                return count
+            }
+        }
 
     private val racePermit = Semaphore(1)
     // Includes playlist/key/baseline requests, not just the redundant copies.
@@ -228,6 +247,14 @@ internal class DualHlsDataSourceFactory(
             synchronized(lock) {
                 checkOpen()
                 if (count > 0) {
+                    synchronized(totals) {
+                        val lane = totals[winner.index]
+                        lane.delivered += count.toLong()
+                        if (readCount == 0L) {
+                            lane.segmentsUsed++
+                            if (winner.repaired) lane.repairsUsed++
+                        }
+                    }
                     readCount += count
                     listeners.forEach { it.onBytesTransferred(source, spec, true, count) }
                 } else if (winner.length != C.LENGTH_UNSET.toLong() && readCount < winner.length) {
@@ -319,6 +346,7 @@ internal class DualHlsDataSourceFactory(
         fun start() = synchronized(lock) {
             if (stopped || isClosed) { cancel(); return@synchronized }
             calls.forEachIndexed { index, call ->
+                synchronized(totals) { totals[index].requests++ }
                 enqueued[index] = true
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
@@ -329,7 +357,7 @@ internal class DualHlsDataSourceFactory(
                         var candidate: Payload? = null
                         try {
                             if (response.code != 200) throw IOException("Expected a complete HLS response")
-                            val buffered = buffer(call, response, MAX_RACE_BYTES / copyCount) { chunks, total, expected ->
+                            val buffered = buffer(index, call, response, MAX_RACE_BYTES / copyCount) { chunks, total, expected ->
                                 repair(index, response, chunks, total, expected)
                             }
                             candidate = buffered
@@ -387,7 +415,7 @@ internal class DualHlsDataSourceFactory(
                         (body.contentLength() >= 0 && body.contentLength() != total - start)) {
                         throw IOException("HLS repair does not match the original segment")
                     }
-                    val input = body.byteStream()
+                    val input = countResponse(body.byteStream(), index)
                     var remaining = (total - start).toInt()
                     while (remaining > 0) {
                         val bytes = ByteArray(minOf(CHUNK_BYTES, remaining))
@@ -403,7 +431,7 @@ internal class DualHlsDataSourceFactory(
                     if (input.read() != -1) throw IOException("HLS repair exceeds its verified range")
                 }
                 return Payload(chunks, null, null, Uri.parse(original.request.url.toString()),
-                    original.headers.toMultimap(), total, null)
+                    original.headers.toMultimap(), total, null, index, repaired = true)
             } finally {
                 synchronized(lock) { repairCalls[index] = null }
             }
@@ -468,6 +496,8 @@ internal class DualHlsDataSourceFactory(
         val headers: Map<String, List<String>>,
         val length: Long,
         val call: Call?,
+        val index: Int,
+        val repaired: Boolean = false,
     ) { val streamLock = Any() }
     private sealed class Outcome {
         class Success(val payload: Payload) : Outcome()
@@ -491,45 +521,45 @@ internal class DualHlsDataSourceFactory(
         fun strongEtag(value: String): Boolean =
             value.length >= 2 && value.first() == '"' && value.last() == '"' &&
                 value.substring(1, value.lastIndex).none { it == '"' || it <= ' ' || it == '\u007f' }
+    }
 
-        fun buffer(call: Call, response: Response, cap: Int,
-            repair: (MutableList<Chunk>, Int, Long) -> Payload): Payload {
-            val body = response.body ?: throw IOException("Missing HLS response body")
-            val expected = body.contentLength()
-            val input = body.byteStream()
-            val uri = Uri.parse(response.request.url.toString())
-            val headers = response.headers.toMultimap()
-            val chunks = ArrayList<Chunk>()
-            fun streaming() = Payload(chunks, input, response, uri, headers, expected, call)
-            if (expected > cap) return streaming()
-            var total = 0
-            while (total < cap) {
-                if (call.isCanceled()) throw IOException("HLS trial request cancelled")
-                val bytes = ByteArray(minOf(CHUNK_BYTES, cap - total))
-                var size = 0
-                var finished = false
-                try {
-                    while (size < bytes.size) {
-                        val count = input.read(bytes, size, bytes.size - size)
-                        if (count == -1) {
-                            finished = true
-                            break
-                        }
-                        size += count
+    private fun buffer(index: Int, call: Call, response: Response, cap: Int,
+        repair: (MutableList<Chunk>, Int, Long) -> Payload): Payload {
+        val body = response.body ?: throw IOException("Missing HLS response body")
+        val expected = body.contentLength()
+        val input = countResponse(body.byteStream(), index)
+        val uri = Uri.parse(response.request.url.toString())
+        val headers = response.headers.toMultimap()
+        val chunks = ArrayList<Chunk>()
+        fun streaming() = Payload(chunks, input, response, uri, headers, expected, call, index)
+        if (expected > cap) return streaming()
+        var total = 0
+        while (total < cap) {
+            if (call.isCanceled()) throw IOException("HLS trial request cancelled")
+            val bytes = ByteArray(minOf(CHUNK_BYTES, cap - total))
+            var size = 0
+            var finished = false
+            try {
+                while (size < bytes.size) {
+                    val count = input.read(bytes, size, bytes.size - size)
+                    if (count == -1) {
+                        finished = true
+                        break
                     }
-                } catch (error: IOException) {
-                    if (call.isCanceled() || expected < 0) throw error
-                    finished = true
+                    size += count
                 }
-                if (size > 0) chunks.add(Chunk(if (size < bytes.size) bytes.copyOf(size) else bytes, size))
-                total += size
-                if (finished) {
-                    if (expected >= 0 && expected != total.toLong()) return repair(chunks, total, expected)
-                    response.close()
-                    return Payload(chunks, null, null, uri, headers, total.toLong(), call)
-                }
+            } catch (error: IOException) {
+                if (call.isCanceled() || expected < 0) throw error
+                finished = true
             }
-            return streaming()
+            if (size > 0) chunks.add(Chunk(if (size < bytes.size) bytes.copyOf(size) else bytes, size))
+            total += size
+            if (finished) {
+                if (expected >= 0 && expected != total.toLong()) return repair(chunks, total, expected)
+                response.close()
+                return Payload(chunks, null, null, uri, headers, total.toLong(), call, index)
+            }
         }
+        return streaming()
     }
 }
