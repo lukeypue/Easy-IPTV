@@ -5408,6 +5408,11 @@ fun SettingsPane(prefs: SharedPreferences, onModeChanged: () -> Unit) {
         }
 
         Spacer(Modifier.height(24.dp))
+        Text("Network diagnostics", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
+        var showConnectionTest by remember { mutableStateOf(false) }
+        Chip("60-second connection test", false) { showConnectionTest = true }
+        if (showConnectionTest) ConnectionDiagnosticsDialog(prefs) { showConnectionTest = false }
+        Spacer(Modifier.height(24.dp))
         if(BuildConfig.SELF_UPDATES) {
         Text("Updates", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
         Spacer(Modifier.height(4.dp))
