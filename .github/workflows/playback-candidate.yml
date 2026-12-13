@@ -1,11 +1,11 @@
 name: RYZOD playback candidate
 on:
-  push:
-    branches: [ryzod-v4.99-startup-recovery]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test-and-build:
+    if: github.ref == 'refs/heads/ryzod-v4.99-startup-recovery'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
