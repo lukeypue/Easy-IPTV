@@ -68,7 +68,7 @@ internal fun ConnectionDiagnosticsDialog(prefs: SharedPreferences, onClose: () -
                 report = "RYZOD connection diagnostics\nWi-Fi signal: $initialWifi (start), ${wifi()} (end)\n" +
                     (if (!onlyCustom && provider == null) "Configured provider: not available\n" else "") +
                     results.joinToString("\n\n") { it.report() } +
-                    "\n\nICMP may be blocked by a host or device; no reply is not proof of network loss. TCP measures connection setup only, not HTTP or stream quality. No playlist or login data was requested."
+                    "\n\nICMP may be blocked by a host or device; no reply is not proof of network loss. TCP measures connection setup, not stream quality. HTTP HEAD tests only the server origin (three checks); any HTTP response, including 403 or 404, means an HTTP server answered. No playlist or login data was requested."
             } finally {
                 running = null
             }

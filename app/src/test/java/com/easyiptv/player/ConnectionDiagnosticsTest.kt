@@ -15,6 +15,12 @@ class ConnectionDiagnosticsTest {
             assertNull(it, diagnosticTarget(it))
         }
     }
+    @Test fun httpResponsesAreSeparateFromConnectionFailures() {
+        val summary = DiagnosticHttpSummary(listOf(403, 200, null)).describe()
+        assertTrue(summary.contains("No response: 1/3"))
+        assertTrue(summary.contains("403"))
+        assertTrue(summary.contains("200"))
+    }
     @Test fun summarySeparatesUnavailableFromLossAndAvoidsInventingJitter() {
         val summary = DiagnosticSummary(listOf(DiagnosticSample(10.0), DiagnosticSample(14.0), DiagnosticSample(null), DiagnosticSample(null, false)))
         assertEquals(3, summary.attempted)
