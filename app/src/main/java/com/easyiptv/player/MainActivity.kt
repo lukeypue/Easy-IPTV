@@ -653,6 +653,13 @@ fun App() {
     var seriesCat by remember(activeIdx) { mutableStateOf("all") }
     var searchQuery by androidx.compose.runtime.saveable.rememberSaveable(activeIdx, playlists) { mutableStateOf("") }
     val searchSession = remember(activeIdx, playlists) { SearchSession() }
+    LaunchedEffect(searchQuery, searchSession) {
+        if (searchQuery.isNotEmpty()) {
+            searchSession.noteActivity()
+            searchSession.awaitIdle()
+            searchQuery = ""
+        }
+    }
     // Heavy VOD/series JSON never competes with live playback at startup.
     // Fetch it once per session only when the viewer actually enters Movies,
     // Series, or Search. Cached catalog data can still appear immediately.
@@ -5762,7 +5769,11 @@ fun SearchTab(
         if (typedQuery.isNotEmpty()) kotlinx.coroutines.delay(250)
         appliedQuery = typedQuery
     }
-    val indexes by androidx.compose.runtime.produceState<SearchCatalogIndex?>(searchSession.indexFor(data),data) {
+    // A returned result screen already has the matches and channel maps it needs.
+    // Defer recreating a reclaimed index until a different query actually needs it.
+    val needsIndex = typedQuery.isNotEmpty() && appliedQuery.isNotEmpty() && searchSession.matchesFor(data, appliedQuery, null) == null
+    val indexes by androidx.compose.runtime.produceState<SearchCatalogIndex?>(searchSession.indexFor(data),data,needsIndex) {
+        if (!needsIndex) return@produceState
         value = searchSession.indexFor(data)
         if (value == null) {
             val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -5780,37 +5791,17 @@ fun SearchTab(
         recents = loadRecents(prefs)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        // Voice search: OK on the mic opens Android's speech recognizer; what you
-        // say fills the search box. (The remote's hardware mic button is locked
-        // by Fire OS for Alexa, so this on-screen mic is the way to talk-search.)
-        val speechLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.StartActivityForResult()
-        ) { result ->
-            val spoken = result.data
-                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-            if (!spoken.isNullOrBlank()) onQuery(spoken)
-        }
-        val ctx0 = LocalContext.current
-        val voiceAvailable = remember(ctx0) {
-            android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .resolveActivity(ctx0.packageManager) != null
-        }
-        fun startVoice() {
-            val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-                putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a show, movie, or channel")
-            }
-            try {
-                speechLauncher.launch(intent)
-            } catch (e: Exception) {
-                toast(ctx0, "Voice search needs a speech app installed on this device.")
+    Column(Modifier.fillMaxSize().onPreviewKeyEvent {
+        if (it.type == KeyEventType.KeyDown) searchSession.noteActivity()
+        false
+    }.pointerInput(searchSession) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                searchSession.noteActivity()
             }
         }
+    }) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -5821,15 +5812,12 @@ fun SearchTab(
                 onEditingChanged={keyboardOpen=it;if(it) resultsFocusRequested=false},
                 onSubmitted={appliedQuery=typedQuery;resultsFocusRequested=true}
             )
-            if (voiceAvailable) {
+            if (!keyboardOpen) {
                 Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier
-                        .tvFocus(RoundedCornerShape(24.dp), backgroundColor = Accent.copy(alpha = 0.25f))
-                        .clickable { startVoice() }
-                        .padding(12.dp)
-                ) {
-                    Icon(Icons.Filled.Mic, contentDescription = "Voice search", tint = Accent)
+                VoiceSearchButton { spoken ->
+                    onQuery(spoken)
+                    appliedQuery = spoken
+                    resultsFocusRequested = true
                 }
             }
         }
@@ -5950,7 +5938,9 @@ private fun SearchResultsPane(
         value = built
     }
     val revision=EpgStore.revision.intValue
-    val guideIndex by androidx.compose.runtime.produceState<SearchIndex<EpgStore.GuideHit>?>(session.guideIndexFor(revision),revision) {
+    val needsGuideIndex = session.guideMatchesFor(q, revision) == null
+    val guideIndex by androidx.compose.runtime.produceState<SearchIndex<EpgStore.GuideHit>?>(session.guideIndexFor(revision),revision,needsGuideIndex) {
+        if (!needsGuideIndex) return@produceState
         value = session.guideIndexFor(revision)
         if (value == null) {
             val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -5978,7 +5968,9 @@ private fun SearchResultsPane(
     val currentMatches=matches?.takeIf { it.query==q && it.indexIdentity===data }
     val currentGuideMatches = guideMatches?.takeIf { it.first == q && it.second == revision }
     val searching = waitingForTyping || currentMatches == null || currentGuideMatches == null
-    SearchStatusLine(searching)
+    val hasCatalogHits = currentMatches != null &&
+        (currentMatches.live.isNotEmpty() || currentMatches.movies.isNotEmpty() || currentMatches.series.isNotEmpty())
+    SearchStatusLine(waitingForTyping || (searching && !hasCatalogHits))
     if (currentMatches == null) return
     val liveHits=currentMatches.live
     val movieHits=currentMatches.movies
@@ -6038,6 +6030,7 @@ private fun SearchResultsPane(
             }
         }
     }
+    val rowPositions = remember(data, q, session) { session.rowPositionsFor(q) }
     LazyColumn(
         state=listState,
         modifier=Modifier.freshRemoteConfirm().focusRequester(resultsFocus).focusGroup(),
@@ -6046,8 +6039,8 @@ private fun SearchResultsPane(
     ) {
         if (liveHits.isNotEmpty()) {
             item { SectionHeader("Live TV") }
-            item {
-                LazyRow(Modifier.focusProperties { up=if(keyboardOpen) keyboardFocus else FocusRequester.Default }, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            item(key = "search-live") {
+                LazyRow(Modifier.focusProperties { up=if(keyboardOpen) keyboardFocus else FocusRequester.Default }, state = rowPositions.live, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     items(liveHits, key = { it.id }) { ch ->
                         SearchLiveCard(ch) { onSaveRecent(q); playLiveHit(ch) }
                     }
@@ -6056,8 +6049,8 @@ private fun SearchResultsPane(
         }
         if (movieHits.isNotEmpty()) {
             item { SectionHeader("Movies • title / cast / director / genre") }
-            item {
-                LazyRow(Modifier.focusProperties { if(liveHits.isEmpty()) up=if(keyboardOpen) keyboardFocus else FocusRequester.Default }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "search-movies") {
+                LazyRow(Modifier.focusProperties { if(liveHits.isEmpty()) up=if(keyboardOpen) keyboardFocus else FocusRequester.Default }, state = rowPositions.movies, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(movieHits) { m ->
                         PosterCard(m.name, m.icon, movie=m, source=source) {
                             onSaveRecent(q)
@@ -6069,8 +6062,8 @@ private fun SearchResultsPane(
         }
         if (seriesHits.isNotEmpty()) {
             item { SectionHeader("Series • title / cast / director / genre") }
-            item {
-                LazyRow(Modifier.focusProperties { if(liveHits.isEmpty() && movieHits.isEmpty()) up=if(keyboardOpen) keyboardFocus else FocusRequester.Default }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "search-series") {
+                LazyRow(Modifier.focusProperties { if(liveHits.isEmpty() && movieHits.isEmpty()) up=if(keyboardOpen) keyboardFocus else FocusRequester.Default }, state = rowPositions.series, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(seriesHits) { s ->
                         PosterCard(s.name, s.icon) { onSaveRecent(q); onSeries(s) }
                     }
@@ -7015,7 +7008,7 @@ internal fun TvTextField(
     LaunchedEffect(editing) { onEditingChanged(editing) }
     val borderColor = if (searchStyle) Accent else ElectricCyan
     Column(modifier) {
-        Column(Modifier.fillMaxWidth().freshRemoteConfirm().focusRequester(fieldFocus).tvFocus(RoundedCornerShape(12.dp), backgroundColor = PanelGlow.copy(alpha = .72f))
+        Column(Modifier.fillMaxWidth().freshRemoteConfirm().focusRequester(fieldFocus).focusProperties { canFocus = true }.tvFocus(RoundedCornerShape(12.dp), backgroundColor = PanelGlow.copy(alpha = .72f))
             .border(2.dp, borderColor, RoundedCornerShape(12.dp))
             .clickable { editing = true }.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(label, color = borderColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -7023,11 +7016,15 @@ internal fun TvTextField(
                 password -> "•".repeat(value.length.coerceAtMost(24)); else -> value },
                 color = if (value.isEmpty()) Muted else Ink, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        fun submitSearch() {
+            editing = false
+            fieldFocus.requestFocus()
+            onSubmitted()
+        }
         if(editing && searchStyle) RyzodKeyboardPanel(value,onValueChange,label,password,compact=true,
-            externalFocus=keyboardFocus, onBottomExit=onSubmitted,
+            externalFocus=keyboardFocus, onBottomExit=::submitSearch,
             onPrevious={editing=false;runCatching { fieldFocus.requestFocus() }},
-            onNext={editing=false;runCatching { fieldFocus.requestFocus() };onSubmitted()},
-            onClose={editing=false;runCatching { fieldFocus.requestFocus() };onSubmitted()})
+            onNext=::submitSearch, onClose=::submitSearch)
     }
     if (editing && !searchStyle) {
         val manager=LocalFocusManager.current

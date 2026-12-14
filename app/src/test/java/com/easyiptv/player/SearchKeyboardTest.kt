@@ -95,7 +95,7 @@ class SearchKeyboardTest {
         ui.onNodeWithText("DONE").assertDoesNotExist()
         ui.onNodeWithText("Alpha TV").assertIsFocused()
     }
-    @Test fun downPastBottomRowFocusesResultsAndUpReturnsToOpenKeyboard() {
+    @Test fun downPastBottomClosesKeyboardAndUpReturnsToSearchField() {
         val ctx=ApplicationProvider.getApplicationContext<Context>()
         val prefs=ctx.getSharedPreferences("search-down",Context.MODE_PRIVATE)
         val data=AppData(emptyList(),listOf(LiveChannel("1","Alpha TV",null,null,"https://example.invalid/live.ts")),emptyList(),emptyList(),emptyList(),emptyList())
@@ -108,10 +108,10 @@ class SearchKeyboardTest {
         ui.onNodeWithText("Search").performClick()
         ui.waitUntil(10_000) {ui.onAllNodesWithText("Alpha TV").fetchSemanticsNodes().isNotEmpty()}
         ui.onRoot().performKeyInput {repeat(5) {pressKey(Key.DirectionDown)}}
-        ui.onNodeWithText("DONE").assertExists()
+        ui.onNodeWithTag("ryzod-keyboard").assertDoesNotExist()
         ui.onNodeWithText("Alpha TV").assertIsFocused()
         ui.onRoot().performKeyInput {pressKey(Key.DirectionUp)}
-        ui.onNodeWithText("Alpha TV").assertIsNotFocused()
+        ui.onNodeWithText("Search").assertIsFocused()
         ui.onRoot().performKeyInput {pressKey(Key.DirectionDown)}
         ui.onNodeWithText("Alpha TV").assertIsFocused()
     }
@@ -133,7 +133,10 @@ class SearchKeyboardTest {
     }
     @Test fun alphabetAndAccentPagesTypeTheReferenceCharacters() {
         val alphabet=KeyboardLayout.rows(0,false)
-        assertEquals("abcdefghij", alphabet.first { it.contains("a") }.joinToString(""))
+        assertEquals("qwertyuiop", alphabet[1].joinToString(""))
+        assertEquals("asdfghjkl@", alphabet[2].joinToString(""))
+        assertEquals("zxcvbnm!,.", alphabet[3].joinToString(""))
+        assertTrue(alphabet.flatten().containsAll(listOf("#$%", "áçé")))
         val accent=KeyboardLayout.rows(2,false).flatten()
         for (c in listOf("à","á","â","ä","æ","ç","é","ñ","ø","ß","ü","ý")) assertTrue("Missing $c", c in accent)
         val upper=KeyboardLayout.rows(2,true).flatten()

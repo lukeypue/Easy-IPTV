@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -92,10 +93,10 @@ internal fun ConnectionDiagnosticsDialog(prefs: SharedPreferences, onClose: () -
                     LinearProgressIndicator(progress = { seconds / 60f }, modifier = Modifier.fillMaxWidth())
                     FocusButton(
                         onClick = { running?.cancel(); report = "Test cancelled." },
-                        modifier = Modifier.focusRequester(actionFocus)
+                        modifier = Modifier.focusRequester(actionFocus).focusProperties { canFocus = true }
                     ) { Text("Cancel test") }
                 } else {
-                    FocusButton(onClick = { start(false) }, modifier = Modifier.focusRequester(actionFocus)) {
+                    FocusButton(onClick = { start(false) }, modifier = Modifier.focusRequester(actionFocus).focusProperties { canFocus = true }) {
                         Text("Start full test")
                     }
                     val updateCustom: (String) -> Unit = { custom = it; error = "" }

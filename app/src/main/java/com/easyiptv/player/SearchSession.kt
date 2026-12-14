@@ -1,9 +1,40 @@
 package com.easyiptv.player
 
 import java.lang.ref.WeakReference
+import androidx.compose.foundation.lazy.LazyListState
+import android.os.SystemClock
+import kotlinx.coroutines.delay
+
+internal class SearchRowPositions {
+    val live = LazyListState()
+    val movies = LazyListState()
+    val series = LazyListState()
+}
 
 /** One cheap result snapshot per playlist; heavy indexes may be reclaimed during video. */
 class SearchSession {
+    private var lastActivity = 0L
+    private var rowQuery = ""
+    private var rowPositions: SearchRowPositions? = null
+
+    internal fun noteActivity() {
+        lastActivity = SystemClock.elapsedRealtime()
+    }
+
+    internal suspend fun awaitIdle() {
+        while (true) {
+            val remaining = 180_000L - (SystemClock.elapsedRealtime() - lastActivity)
+            if (remaining <= 0L) return
+            delay(remaining)
+        }
+    }
+
+    internal fun rowPositionsFor(query: String): SearchRowPositions {
+        if (query != rowQuery) rowPositions = null
+        rowQuery = query
+        return rowPositions ?: SearchRowPositions().also { rowPositions = it }
+    }
+
     private var catalog: AppData? = null
     private var index: WeakReference<SearchCatalogIndex>? = null
     private var matches: SearchMatches? = null
@@ -19,7 +50,11 @@ class SearchSession {
     internal fun hasCatalog(data: AppData) = catalog === data
     internal fun indexFor(data: AppData) = index?.get().takeIf { catalog === data }
     internal fun rememberIndex(data: AppData, value: SearchCatalogIndex) {
-        if (catalog !== data) { matches = null; scrollQuery = "" }
+        if (catalog !== data) {
+            matches = null
+            scrollQuery = ""
+            rowPositions = null
+        }
         catalog = data
         index = WeakReference(value)
         byEpgId = value.byEpgId

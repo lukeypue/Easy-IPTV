@@ -26,6 +26,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
             // Playback/recording singletons and native graphics are process-owned.
             // Keep independent test classes from inheriting another screen's state.
             it.forkEvery = 1

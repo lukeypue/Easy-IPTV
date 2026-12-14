@@ -65,7 +65,7 @@ internal object KeyboardLayout {
         val characters = when (page) {
             1 -> listOf("~`·™©°¢®«»", "&*\"'=_()[]", ":;^/|\\{}<>", "+-#\$%?¿¡£€")
             2 -> listOf("àáâãäåæçćĉ", "èéêëìíîïĳĥ", "ñńòóôõöœøş", "śšßþùúûüỳý", "ÿð\"'.@!%()")
-            else -> listOf("1234567890", "abcdefghij", "klmnopqrst", "uvwxyz!,.@")
+            else -> listOf("1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm!,.")
         }.map { line -> line.map { c -> if (upper) c.uppercaseChar().toString() else c.toString() } }
         return characters + listOf(listOf("SHIFT", if (page == 0) "#$%" else "abc",
             if (page == 2) "#$%" else "áçé", "SPACE", "DELETE", "CLEAR"), listOf("PREVIOUS", "NEXT", "DONE"))

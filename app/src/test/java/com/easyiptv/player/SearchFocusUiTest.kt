@@ -47,7 +47,8 @@ class SearchFocusUiTest {
         }
         ui.onRoot().performKeyInput {repeat(5) {pressKey(Key.DirectionDown)}}
         ui.onNodeWithText("Alpha TV").assertIsFocused()
-        ui.onRoot().performKeyInput {pressKey(Key.DirectionUp)}
+        ui.onNodeWithTag("ryzod-keyboard").assertDoesNotExist()
+        ui.onNodeWithText("Search").performClick()
         ui.onNodeWithTag("ryzod-keyboard").assertIsFocused()
         ui.onNodeWithText("h",useUnmergedTree=true).performClick()
         settle(session,data,"alph")

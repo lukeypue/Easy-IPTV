@@ -1,4 +1,4 @@
-name: Release RYZOD 5.00 Connection Test Remote Fix
+name: Release RYZOD 5.00 Remote Keyboard and Search
 on:
   push:
     branches: [ryzod-v5.00-internet-focus]
@@ -48,10 +48,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Full unfiltered regression suite (389 minimum)
+      - name: Check connection dialog and search navigation first
+        run: |
+          cat > "$RUNNER_TEMP/remote-tests.gradle" <<'GRADLE'
+          allprojects {
+              tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+                  include '**/ConnectionDiagnosticsDialogTest.class'
+                  include '**/SearchFocusUiTest.class'
+                  include '**/SearchKeyboardTest.class'
+              }
+          }
+          GRADLE
+          gradle -I "$RUNNER_TEMP/remote-tests.gradle" -PryzodDistribution=${{ matrix.distribution }} testDebugUnitTest --max-workers=1 -Pkotlin.incremental=false --no-daemon
+          python3 tools/verify_unit_results.py app/build/test-results/testDebugUnitTest 11
+      - name: Full unfiltered regression suite (394 minimum)
         run: |
           gradle -PryzodDistribution=${{ matrix.distribution }} cleanTestDebugUnitTest testDebugUnitTest --max-workers=1 -Pkotlin.incremental=false --no-daemon --stacktrace
-          python3 tools/verify_unit_results.py app/build/test-results/testDebugUnitTest 389
+          python3 tools/verify_unit_results.py app/build/test-results/testDebugUnitTest 394
       - name: Retain UI screenshots for visual review
         if: always()
         uses: actions/upload-artifact@v4
@@ -226,7 +239,7 @@ jobs:
           if gh release view v5.00 >/dev/null 2>&1; then
             python3 tools/publish_v500.py --verify-release
           else
-            gh release create v5.00 /tmp/RYZOD-v5.00.apk /tmp/RYZOD-v5.00-FireTV.apk /tmp/RYZOD-v5.00-source.zip --target "$GITHUB_SHA" --title "RYZOD 5.00 Connection Test Remote Fix" --notes-file RELEASE_5.00.md --latest=false
+            gh release create v5.00 /tmp/RYZOD-v5.00.apk /tmp/RYZOD-v5.00-FireTV.apk /tmp/RYZOD-v5.00-source.zip --target "$GITHUB_SHA" --title "RYZOD 5.00 Remote Keyboard and Search" --notes-file RELEASE_5.00.md --latest=false
           fi
       - name: Atomically promote matching main updaters before marking latest
         run: |
