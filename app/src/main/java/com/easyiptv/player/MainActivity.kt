@@ -323,7 +323,7 @@ private fun Modifier.tvFocus(
     }
 
 @Composable
-private fun FocusButton(
+internal fun FocusButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -7005,7 +7005,7 @@ private fun Modifier.freshRemoteConfirm(): Modifier {
  * a focusable BUTTON; the editable field + keyboard appear only after you press
  * OK on it. Press Back to leave edit mode. Used for every text input. */
 @Composable
-private fun TvTextField(
+internal fun TvTextField(
     value: String, onValueChange: (String) -> Unit, label: String,
     modifier: Modifier = Modifier, placeholder: String = "", password: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text, searchStyle: Boolean = false, keyboardFocus: FocusRequester? = null, onEditingChanged:(Boolean)->Unit={}, onSubmitted:()->Unit={}
