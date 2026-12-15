@@ -39,12 +39,15 @@ end function
 
 function ItemActions(kind as string, state as string, favorite as boolean) as object
     result = []
+    favoriteLabel = "Favorite"
+    if favorite then favoriteLabel = "Unfavorite"
     if kind = "live"
         result.push({id:"watch",title:"Watch"})
+        result.push({id:"favorite",title:favoriteLabel})
         result.push({id:"record",title:"Record"})
-        result.push({id:"manual",title:"By time"})
     else
         result.push({id:"play",title:"Play"})
+        if kind <> "recordings" and kind <> "downloads" then result.push({id:"favorite",title:favoriteLabel})
         if kind = "movies" or kind = "episode" then result.push({id:"download",title:"Download"})
     end if
     if kind = "recordings" or kind = "downloads"
@@ -52,10 +55,6 @@ function ItemActions(kind as string, state as string, favorite as boolean) as ob
         if kind = "downloads" and (state = "running" or state = "queued") then result.push({id:"pause",title:"Pause download"})
         if kind = "recordings" and (state = "running" or state = "scheduled" or state = "retry") then result.push({id:"stop",title:"Stop recording"})
         result.push({id:"delete",title:"Delete"})
-    else
-        title = "Favorite"
-        if favorite then title = "Unfavorite"
-        result.push({id:"favorite",title:title})
     end if
     result.push({id:"close",title:"Close"})
     return result

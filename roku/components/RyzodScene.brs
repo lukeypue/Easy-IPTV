@@ -4,8 +4,8 @@ sub init()
     for each id in ["shell","rail","content","title","subtitle","clock","status","video","guide","keyboard","actions","mini","schedule","clockTimer","epgTimer","miniTimer","playbackTimer","jobsTimer"]
         m[id] = m.top.findNode(id)
     end for
-    m.menu = ["Live TV","Movies","Series","Search","Downloads","Recordings","Playlists","Settings"]
-    m.sections = ["live","movies","series","search","downloads","recordings","playlists","settings"]
+    m.menu = ["Live TV","Movies","Series","Search","Downloads","Recordings","Playlists","Settings","Favorites"]
+    m.sections = ["live","movies","series","search","downloads","recordings","playlists","settings","favorites"]
     m.generation = 0
     m.nextRequest = 0
     m.menuIndex = 0
@@ -36,8 +36,11 @@ sub init()
     m.fullscreen = false
     m.miniIndex = 0
     m.miniActions = []
+    m.searchActivity = NowSeconds()
+    m.recentQueries = []
     m.query = ""
     m.searchScope = "live"
+    m.favoriteScope = "all"
     m.jobs = []
     m.jobScope = ""
     m.returnView = invalid
@@ -129,6 +132,8 @@ sub activatePlaylist(index as integer)
     if m.epgTask <> invalid then m.epgTask.control = "stop"
     m.epgTask = invalid
     cancelJobs()
+    m.query = ""
+    m.recentQueries = []
     m.previousChannel = invalid
     m.actionProgram = invalid
     m.actionItem = invalid
@@ -166,7 +171,7 @@ end sub
 sub renderHome()
     if m.fullscreen then return
     m.mode = "home"
-    if not m.actions.visible and not m.keyboard.visible and not m.schedule.visible then m.top.setFocus(true)
+    if not m.actions.visible and not m.keyboard.visible and not m.schedule.visible and m.top.dialog = invalid then m.shell.setFocus(true)
     m.shell.visible = true
     m.title.text = m.menu[m.menuIndex]
     m.title.translation = [268,28]
@@ -198,7 +203,7 @@ sub renderHome()
         m.guide.channels = channels
         m.guide.epg = m.epg
         m.subtitle.text = "Provider guide · Refresh can take a minute or longer."
-        if m.focus = "content"
+        if m.focus = "content" and not m.actions.visible and not m.keyboard.visible and not m.schedule.visible
             m.guide.setFocus(true)
             m.guide.callFunc("drawGuide")
         end if
@@ -215,13 +220,31 @@ sub renderHome()
             if m.category[kind] = "favorites" then m.rows = favoriteItems(m.items[kind])
         end if
         drawList()
+    else if m.section = "favorites" and m.view = "items"
+        m.rows = [{title:"Show: "+scopeTitle(m.favoriteScope),type:"favoriteScope"}]
+        for each kind in ["live","movies","series"]
+            if m.favoriteScope = "all" or m.favoriteScope = kind then m.rows.append(favoriteItems(m.items[kind]))
+        end for
+        drawList()
+        m.subtitle.text = "Favorites for this playlist"
+    else if m.view = "seasons" or m.view = "episodes"
+        drawList()
     else if m.section = "search"
-        m.rows = [{title:"Search: "+m.query,type:"query"},{title:"Search in: "+scopeTitle(m.searchScope),type:"scope"}]
-        results = FilterItems(m.items[m.searchScope],"all",m.query)
+        m.rows = [{title:"Search: "+m.query,type:"query"},{title:"Search in: "+scopeTitle(m.searchScope),type:"scope"},{title:"Voice search",type:"voice"}]
         if m.query <> ""
+            results = FilterItems(m.items[m.searchScope],"all",m.query)
             for each item in results
                 m.rows.push(item)
             end for
+        else
+            for each recent in m.recentQueries
+                m.rows.push({title:recent,type:"recent"})
+            end for
+            if m.recentQueries.count() > 0 then m.rows.push({title:"Clear recent searches",type:"clearRecent"})
+        end if
+        if m.wantResults = true and m.rows.count() > 3 and m.query <> ""
+            m.row = 3
+            m.wantResults = false
         end if
         drawList()
         m.subtitle.text = "Search Live TV, Movies or Series. Slash and punctuation searches are supported."
@@ -244,12 +267,13 @@ sub renderHome()
             {title:"Buffering and recovery: Roku automatic",type:"setting",key:"bufferInfo"},
             {title:"Auto-play last channel: "+boolLabel(m.store.settings.lastTune),type:"setting",key:"lastTune"},
             {title:"Provider streams: "+m.store.settings.streams.toStr(),type:"setting",key:"streams"},
+            {title:"60-second internet test",type:"setting",key:"internet"},
             {title:"Test companion connection",type:"setting",key:"test"},
             {title:"Reload current playlist",type:"setting",key:"reload"},
             {title:"About RYZOD / Roku compatibility",type:"setting",key:"about"}
         ]
         drawList()
-        m.subtitle.text = "RYZOD Roku 0.2.0 · based on Android 4.80"
+        m.subtitle.text = "RYZOD Roku 0.3.0"
     else if m.section = "recordings" or m.section = "downloads"
         m.rows = []
         for each job in m.jobs
@@ -266,6 +290,7 @@ sub renderHome()
 end sub
 
 function scopeTitle(kind as string) as string
+    if kind = "all" then return "All favorites"
     if kind = "live" then return "Live TV"
     if kind = "movies" then return "Movies"
     return "Series"
@@ -290,7 +315,7 @@ sub drawList()
     ClearGroup(m.content)
     count = m.rows.count()
     if m.row < -1 or m.row >= count then m.row = 0
-    if m.section = "movies" or m.section = "series"
+    if m.mode = "home" and (m.section = "movies" or m.section = "series")
         text = "Categories · "+m.category[m.section]
         if m.view = "seasons" then text = "Seasons · Back to series"
         if m.view = "episodes" then text = "Episodes · Back to seasons"
@@ -346,6 +371,11 @@ function favoriteItems(items as object) as object
         if isFavorite(item) then result.push(item)
     end for
     return result
+end function
+
+function favoriteTarget(item as object) as object
+    if item.kind = "episode" and m.selectedSeries <> invalid then return m.selectedSeries
+    return item
 end function
 
 sub toggleFavorite(item as object)
@@ -437,6 +467,7 @@ sub onCatalogResponse(event as object)
     end if
     m.status.text = ""
     if m.mode = "home" then renderHome()
+    if m.section = "favorites" and m.view = "items" then loadFavoriteCatalogs()
     if m.store.settings.lastTune and m.playerItem = invalid and m.section = "live"
         scope = PlaylistKey(activePlaylist())
         if m.store.lastLive.doesExist(scope)
@@ -451,6 +482,7 @@ sub onCatalogResponse(event as object)
 end sub
 
 sub selectSection(index as integer)
+    m.wantResults = false
     cancelCatalog()
     m.menuIndex = index
     m.section = m.sections[index]
@@ -461,6 +493,8 @@ sub selectSection(index as integer)
     renderHome()
     if m.section = "live" or m.section = "movies" or m.section = "series"
         if not m.loaded.doesExist(m.section) then requestCatalog(m.section,"all")
+    else if m.section = "favorites"
+        loadFavoriteCatalogs()
     else if m.section = "recordings" or m.section = "downloads"
         requestJobs()
     end if
@@ -480,7 +514,7 @@ sub showLoginTypes()
     m.rows = [{title:"Username & password (Xtream)",type:"xtream"},{title:"Playlist link (M3U)",type:"m3u"}]
     drawList()
     m.status.text = "RYZOD is a player. Use your own authorized provider or playlist."
-    m.top.setFocus(true)
+    m.content.setFocus(true)
 end sub
 
 sub beginLogin(kind as string)
@@ -527,17 +561,32 @@ end sub
 sub editText(context as string, field as string, title as string, value as string, password = false as boolean)
     m.editContext = context
     m.editField = field
+    m.keyboard.context = context
     m.keyboard.title = title
     m.keyboard.value = value
     m.keyboard.password = password
     m.keyboard.opened = true
 end sub
 
-sub onKeyboardDone()
+sub onKeyboardDone(event as object)
+    action = event.getData()
+    m.keyboard.visible = false
     value = m.keyboard.value
     if m.editContext = "login"
-        m.draft[m.editField] = value.trim()
+        if m.editField = "host" or m.editField = "url" then value = value.trim()
+        m.draft[m.editField] = value
+        if action = "Previous"
+            if m.row > 0 then m.row = m.row-1
+        else
+            m.row = m.row+1
+        end if
         renderLogin()
+        m.content.setFocus(true)
+        if (action = "Next" or action = "Previous") and m.rows[m.row].type = "loginField" then selectRow()
+        return
+    else if m.editContext = "diagnostic"
+        saveDiagnosticAddress(value)
+        return
     else if m.editContext = "setting"
         if m.editField = "companion"
             value = NormalizeHost(value)
@@ -553,30 +602,27 @@ sub onKeyboardDone()
         saveStore()
         renderHome()
     else if m.editContext = "search"
-        m.query = value
-        renderHome()
-        if not m.loaded.doesExist(m.searchScope)
-            requestCatalog(m.searchScope,"all")
-        else if m.loaded[m.searchScope] <> "all"
-            requestCatalog(m.searchScope,"all")
-        end if
+        submitSearch(value,action="Results")
     end if
     restoreFocus()
 end sub
 
 sub onKeyboardCancel()
+    m.keyboard.visible = false
     restoreFocus()
 end sub
 
 sub restoreFocus()
     if m.keyboard.visible or m.actions.visible or m.schedule.visible then return
-    if m.fullscreen
+    if m.mode = "login" or m.mode = "loginType" or m.mode = "diagnostics"
+        m.content.setFocus(true)
+    else if m.fullscreen
         m.top.setFocus(true)
-    else if m.mode = "home" and m.section = "live" and m.focus = "content"
+    else if m.mode = "home" and m.section = "live" and m.focus = "content" and m.guide.visible
         m.guide.setFocus(true)
         m.guide.callFunc("drawGuide")
     else
-        m.top.setFocus(true)
+        m.shell.setFocus(true)
         if m.mode = "home" then renderRail()
     end if
 end sub
@@ -595,7 +641,9 @@ sub showItem(item as object, program = invalid as dynamic)
     if kind = "series"
         m.selectedSeries = item
         m.seriesReturnRow = m.row
-        openActions(item.title,FieldText(item,"desc"),[{id:"playSeries",title:"Play"},{id:"downloadSeries",title:"Download"},{id:"favorite",title:"Favorite / unfavorite"},{id:"close",title:"Close"}],"series")
+        favoriteLabel = "Favorite"
+        if isFavorite(item) then favoriteLabel = "Unfavorite"
+        openActions(item.title,FieldText(item,"desc"),[{id:"playSeries",title:"Play"},{id:"favorite",title:favoriteLabel},{id:"downloadSeries",title:"Download"},{id:"close",title:"Close"}],"series")
         return
     end if
     description = FieldText(item,"desc")
@@ -612,7 +660,7 @@ sub showItem(item as object, program = invalid as dynamic)
         end if
         description = m.actionProgram.title+"  "+ClockText(m.actionProgram.start)+"–"+ClockText(m.actionProgram.end)+". You can record this channel by time, up to one week ahead. "+FieldText(m.actionProgram,"desc")
     end if
-    openActions(item.title,description,ItemActions(kind,FieldText(item,"state"),isFavorite(item)),"item")
+    openActions(item.title,description,ItemActions(kind,FieldText(item,"state"),isFavorite(favoriteTarget(item))),"item")
 end sub
 
 sub showSeasons()
@@ -898,6 +946,14 @@ sub onVideoState()
 end sub
 
 sub onPlaybackTick()
+    if m.query <> "" and not m.keyboard.visible and m.top.dialog = invalid and NowSeconds()-m.searchActivity >= 180
+        m.query = ""
+        m.wantResults = false
+        if m.mode = "home" and m.section = "search" and m.view = "items" and not m.fullscreen and not m.actions.visible
+            m.row = 0
+            renderHome()
+        end if
+    end if
     m.playTicks = m.playTicks+1
     if m.playerItem = invalid then return
     if hasCompanion() and m.playerItem.kind <> "recordings" and m.playerItem.kind <> "downloads"
@@ -926,6 +982,7 @@ sub onPlaybackTick()
 end sub
 
 sub showMini()
+    m.timelineFocus = false
     if m.playerItem = invalid then return
     m.mini.visible = true
     m.miniIndex = 0
@@ -935,6 +992,7 @@ sub showMini()
 end sub
 
 sub hideMini()
+    m.timelineFocus = false
     m.mini.visible = false
     m.miniTimer.control = "stop"
 end sub
@@ -976,9 +1034,16 @@ sub drawMini()
             status = status+" · Pause history "+int(span/60).toStr()+" min"
         end if
     else
-        status = status+" · "+int(m.video.position/60).toStr()+" / "+int(m.video.duration/60).toStr()+" min"
-        UiBox(m.mini,36,577,1200,4,"0x29445FFF")
-        if m.video.duration > 0 then UiBox(m.mini,36,577,1200*m.video.position/m.video.duration,4,"0xF5B944FF")
+        position = m.video.position
+        if m.timelineFocus = true then position = m.scrubPosition
+        status = status+" · "+int(position/60).toStr()+" / "+int(m.video.duration/60).toStr()+" min"
+        barColor = "0x29445FFF"
+        if m.timelineFocus = true
+            barColor = "0xFF2FB9FF"
+            status = status+"  ·  Left/Right to seek, OK to finish"
+        end if
+        UiBox(m.mini,36,577,1200,6,barColor)
+        if m.video.duration > 0 then UiBox(m.mini,36,577,1200*position/m.video.duration,4,"0xF5B944FF")
     end if
     UiLabel(m.mini,status,36,582,1200,36,17,"0xBFEFFFFF")
     pauseLabel = "Pause"
@@ -1001,7 +1066,7 @@ sub drawMini()
     if m.miniIndex >= m.miniActions.count() then m.miniIndex = 0
     width = 1208/m.miniActions.count()
     for i = 0 to m.miniActions.count()-1
-        UiButton(m.mini,m.miniActions[i].title,36+i*width,637,width-6,52,m.miniIndex=i)
+        UiButton(m.mini,m.miniActions[i].title,36+i*width,637,width-6,52,m.miniIndex=i and m.timelineFocus <> true)
     end for
 end sub
 
@@ -1199,9 +1264,12 @@ sub onActionSelected(event as object)
     else if id = "watch" or id = "play"
         startPlayback(m.actionItem,true)
     else if id = "favorite"
-        toggleFavorite(m.actionItem)
+        toggleFavorite(favoriteTarget(m.actionItem))
         if not m.fullscreen then renderHome()
     else if id = "record"
+        openActions("Record "+m.actionItem.title,"Choose a recording time.",[{id:"recordProgram",title:"This program"},{id:"manual",title:"Choose time"},{id:"close",title:"Close"}],"recordMenu")
+        return
+    else if id = "recordProgram"
         prepareRecording(false)
         return
     else if id = "manual"
@@ -1248,6 +1316,8 @@ sub onActionSelected(event as object)
         item = m.retryItem
         m.retryItem = invalid
         if item <> invalid then startPlayback(item,true)
+    else if id = "endVod"
+        returnFromPlayback()
     else if id = "stopPlay"
         stopPlayback()
         renderHome()
@@ -1283,7 +1353,8 @@ sub selectRow()
     if m.mode = "loginType"
         beginLogin(kind)
     else if kind = "loginField"
-        editText("login",row.key,row.title,m.draft[row.key],row.key="pass")
+        titles = {name:"Playlist name",host:"Server address",user:"Username",pass:"Password",url:"Playlist link"}
+        editText("login",row.key,titles[row.key],m.draft[row.key],row.key="pass")
     else if kind = "connect"
         connectDraft()
     else if kind = "loginBack"
@@ -1302,6 +1373,24 @@ sub selectRow()
         end if
     else if kind = "query"
         editText("search","query","Search",m.query)
+    else if kind = "favoriteScope"
+        scopes = ["all","live","movies","series"]
+        for i = 0 to 3
+            if scopes[i] = m.favoriteScope
+                m.favoriteScope = scopes[WrapIndex(i+1,4)]
+                exit for
+            end if
+        end for
+        renderHome()
+        loadFavoriteCatalogs()
+    else if kind = "voice"
+        openVoiceSearch()
+    else if kind = "recent"
+        submitSearch(row.title,true)
+    else if kind = "clearRecent"
+        m.recentQueries = []
+        m.row = 0
+        renderHome()
     else if kind = "scope"
         scopes = ["live","movies","series"]
         index = 0
@@ -1316,6 +1405,8 @@ sub selectRow()
         activatePlaylist(row.index)
     else if kind = "addPlaylist"
         showLoginTypes()
+    else if kind = "diagStart" or kind = "diagAddress" or kind = "diagClose"
+        selectDiagnostic(kind)
     else if kind = "setting"
         editSetting(row.key)
     else if kind = "season"
@@ -1360,22 +1451,41 @@ sub editSetting(key as string)
         saveStore()
         m.status.text = "Set this only to the number of streams your provider includes."
         renderHome()
+    else if key = "internet"
+        openDiagnostics()
     else if key = "test"
         sendJobRequest(newRequest("companionStatus"))
     else if key = "reload"
         activatePlaylist(m.store.active)
     else if key = "about"
-        openActions("RYZOD Media Player","Roku 0.2.0, based on Android 4.80. Content comes from your own provider. Native pause length and codecs depend on Roku/stream. Saved DVR and downloads need the optional companion. Developer updates are sideloaded ZIPs.",[{id:"close",title:"Close"}],"about")
+        openActions("RYZOD Media Player","Roku 0.3.0. Content comes from your own provider. Native pause length and codecs depend on Roku/stream. Saved DVR and downloads need the optional companion. Developer updates are sideloaded ZIPs.",[{id:"close",title:"Close"}],"about")
     end if
 end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
     if m.actions.visible or m.keyboard.visible or m.schedule.visible then return false
+    if m.mode = "login" or m.mode = "loginType" or m.mode = "diagnostics"
+        if key = "up" or key = "down"
+            delta = 1
+            if key = "up" then delta = -1
+            m.row = WrapIndex(m.row+delta,m.rows.count())
+            drawList()
+            return true
+        else if key = "OK"
+            selectRow()
+            return true
+        else if key <> "back"
+            return false
+        end if
+    end if
+    if m.mode = "home" and m.section = "search" then m.searchActivity = NowSeconds()
     if m.fullscreen
         if key = "back"
             if m.mini.visible
                 hideMini()
+            else if m.playerItem <> invalid and m.playerItem.kind <> "live"
+                openActions("Stop watching?",m.playerItem.title,[{id:"close",title:"Keep watching"},{id:"endVod",title:"Stop watching"}],"endVod")
             else
                 returnFromPlayback()
             end if
@@ -1391,6 +1501,21 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 m.actionProgram = {title:"Live TV",start:NowSeconds(),end:NowSeconds()+3600,gap:true}
             end if
             showItem(m.playerItem)
+        else if m.timelineFocus = true and (key = "left" or key = "right")
+            delta = 30
+            if key = "left" then delta = -10
+            value = SeekTarget(m.playerItem.kind,m.scrubPosition,m.video.duration,0,0,0,delta)
+            m.scrubPosition = value
+            m.video.seek = value
+            drawMini()
+        else if m.timelineFocus = true and (key = "up" or key = "OK")
+            showMini()
+        else if key = "down" and m.playerItem.kind <> "live"
+            showMini()
+            m.scrubPosition = m.video.position
+            m.timelineFocus = true
+            m.miniTimer.control = "stop"
+            drawMini()
         else if key = "left" or key = "right"
             if not m.mini.visible
                 showMini()
@@ -1444,7 +1569,9 @@ function onKeyEvent(key as string, press as boolean) as boolean
     end if
     if key = "back"
         cancelCatalog()
-        if m.mode = "login"
+        if m.mode = "diagnostics"
+            closeDiagnostics()
+        else if m.mode = "login"
             cancelCatalog()
             showLoginTypes()
         else if m.mode = "loginType"
@@ -1481,10 +1608,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
     end if
     if m.mode = "home" and m.focus = "rail"
         if key = "up"
-            m.menuIndex = WrapIndex(m.menuIndex-1,8)
+            m.menuIndex = WrapIndex(m.menuIndex-1,m.menu.count())
             renderRail()
         else if key = "down"
-            m.menuIndex = WrapIndex(m.menuIndex+1,8)
+            m.menuIndex = WrapIndex(m.menuIndex+1,m.menu.count())
             renderRail()
         else if key = "right" or key = "OK"
             selectSection(m.menuIndex)
@@ -1652,4 +1779,166 @@ end sub
 sub onLeaseReleased(event as object)
     response = event.getData()
     if response.id = m.releaseId then m.releaseTask = invalid
+end sub
+
+sub submitSearch(text as string, goToResults as boolean)
+    m.query = text.trim()
+    m.searchActivity = NowSeconds()
+    m.row = 0
+    m.wantResults = goToResults
+    if m.query <> ""
+        for i = m.recentQueries.count()-1 to 0 step -1
+            if m.recentQueries[i] = m.query then m.recentQueries.delete(i)
+        end for
+        m.recentQueries.unshift(m.query)
+        if m.recentQueries.count() > 8 then m.recentQueries.pop()
+    end if
+    renderHome()
+    if m.query <> "" and FieldText(m.loaded,m.searchScope) <> "all" then requestCatalog(m.searchScope,"all")
+end sub
+
+sub openVoiceSearch()
+    dialog = createObject("roSGNode","StandardKeyboardDialog")
+    if dialog = invalid
+        editText("search","query","Search",m.query)
+        return
+    end if
+    dialog.title = "Voice search"
+    dialog.message = ["Hold the microphone on your Roku voice remote and speak, then choose Search."]
+    dialog.buttons = ["Search","Cancel"]
+    dialog.text = m.query
+    dialog.observeField("buttonSelected","onVoiceButton")
+    dialog.observeField("wasClosed","onVoiceClosed")
+    m.top.dialog = dialog
+end sub
+
+sub onVoiceButton(event as object)
+    dialog = m.top.dialog
+    if dialog = invalid then return
+    if event.getData() = 0 then submitSearch(dialog.text,true)
+    dialog.close = true
+end sub
+
+sub onVoiceClosed()
+    restoreFocus()
+end sub
+
+sub openDiagnostics()
+    m.settingsReturnRow = m.row
+    m.mode = "diagnostics"
+    m.row = 0
+    m.diagTask = invalid
+    m.diagMetrics = {}
+    m.diagTargets = {"Google":"https://www.google.com","Cloudflare":"https://www.cloudflare.com"}
+    playlist = activePlaylist()
+    provider = DiagnosticOrigin(FieldText(playlist,"host",FieldText(playlist,"url")))
+    if provider <> "" then m.diagTargets["Provider"] = provider
+    custom = DiagnosticOrigin(FieldText(m.store.settings,"diagnosticAddress"))
+    if custom <> "" then m.diagTargets["Custom"] = custom
+    m.title.text = "60-second internet test"
+    m.subtitle.text = "Measures HTTP response time and missed replies."
+    m.status.text = "Choose Start to test your connection from this Roku."
+    drawDiagnostics()
+    m.content.setFocus(true)
+end sub
+
+sub drawDiagnostics()
+    running = m.diagTask <> invalid
+    label = "Start full test"
+    if running then label = "Cancel test"
+    m.rows = [{type:"diagStart",title:label}]
+    if not running then m.rows.push({type:"diagAddress",title:"Custom server: "+FieldText(m.diagTargets,"Custom","Add address")})
+    for each label in m.diagTargets
+        line = label+"  ·  "+m.diagTargets[label]
+        if m.diagMetrics.doesExist(label)
+            data = m.diagMetrics[label]
+            line = label+"  ·  "+(data.attempts-data.replies).toStr()+"/"+data.attempts.toStr()+" missed"
+            if data.replies > 0 then line = line+"  ·  average "+int(data.totalMs/data.replies).toStr()+" ms"
+        end if
+        m.rows.push({type:"metric",title:line})
+    end for
+    m.rows.push({type:"diagClose",title:"Back to Settings"})
+    drawList()
+end sub
+
+sub saveDiagnosticAddress(value as string)
+    origin = DiagnosticOrigin(value)
+    if value.trim() <> "" and origin = ""
+        m.status.text = "Enter an HTTP or HTTPS server address."
+    else
+        m.store.settings.diagnosticAddress = origin
+        if saveStore()
+            m.diagTargets.delete("Custom")
+            if origin <> "" then m.diagTargets["Custom"] = origin
+            m.diagMetrics = {}
+            m.status.text = "Choose Start to run a new test."
+        end if
+    end if
+    drawDiagnostics()
+    m.content.setFocus(true)
+end sub
+
+sub stopDiagnosticTask()
+    if m.diagTask = invalid then return
+    m.diagTask.unobserveField("progress")
+    m.diagTask.control = "stop"
+    m.diagTask = invalid
+end sub
+
+sub closeDiagnostics()
+    stopDiagnosticTask()
+    m.row = m.settingsReturnRow
+    m.status.text = ""
+    renderHome()
+    restoreFocus()
+end sub
+
+sub selectDiagnostic(kind as string)
+    if kind = "diagClose"
+        closeDiagnostics()
+    else if kind = "diagAddress"
+        editText("diagnostic","address","Custom server",FieldText(m.diagTargets,"Custom"))
+    else if m.diagTask <> invalid
+        stopDiagnosticTask()
+        m.status.text = "Test cancelled."
+        drawDiagnostics()
+    else
+        m.diagMetrics = {}
+        m.diagTask = createObject("roSGNode","ConnectionTest")
+        m.diagTask.targets = m.diagTargets
+        m.diagTask.observeField("progress","onDiagnosticProgress")
+        m.diagTask.control = "run"
+        m.status.text = "Testing… 0 of 60 seconds"
+        drawDiagnostics()
+    end if
+end sub
+
+sub onDiagnosticProgress(event as object)
+    if m.mode <> "diagnostics" or m.diagTask = invalid then return
+    if not event.getRoSGNode().isSameNode(m.diagTask) then return
+    result = event.getData()
+    m.diagMetrics = result.metrics
+    m.status.text = "Testing… "+result.elapsed.toStr()+" of 60 seconds"
+    if result.done
+        m.diagTask = invalid
+        m.row = 0
+        m.status.text = "Test complete."
+    end if
+    drawDiagnostics()
+end sub
+
+sub loadFavoriteCatalogs()
+    scope = PlaylistKey(activePlaylist())
+    prefix = len(scope).toStr()+":"+scope
+    for each kind in ["live","movies","series"]
+        if (m.favoriteScope = "all" or m.favoriteScope = kind) and FieldText(m.loaded,kind) <> "all"
+            kindPrefix = prefix+len(kind).toStr()+":"+kind
+            for each saved in m.store.favorites
+                if left(saved,len(kindPrefix)) = kindPrefix
+                    requestCatalog(kind,"all")
+                    return
+                end if
+            end for
+        end if
+    end for
 end sub

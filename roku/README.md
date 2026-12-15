@@ -1,17 +1,15 @@
-> Current update: native Roku 0.2.0, with Android 4.80 guide/playback changes. See UPDATE_0.2.0.md for supported buffering controls and platform differences.
+# RYZOD Media Player for Roku 0.3.0
 
-# RYZOD Media Player for Roku — 0.1.0
-
-Native BrightScript/SceneGraph port based on the latest Android/Firestick **4.70 (build 94)** source, commit `637c449f79db1f2d784d0561041a06be750c779b`. Work is isolated on `feature/ryzod-roku`. The Android and Apple versions are unaffected.
+See [the release notes](UPDATE_0.3.0.md) for the login, keyboard, search and connection test updates.
 
 Includes the RYZOD artwork, eight matching menu sections (Live TV, Movies, Series, Search, Downloads, Recordings, Playlists, Settings), Xtream/M3U sign-in, three saved playlists, scoped favorites, category/poster browsing, seasons/episodes, literal search, live guide, picture preview, one fullscreen player with mini controls, VOD resume, audio/caption selection, and companion-backed recording/download controls. Content and guide data come from your own provider.
 
 ## Install on Roku
 
-Use `out/RYZOD-Roku-0.2.0.zip` directly; do not unzip it before uploading. This is a developer sideload build, not a Roku Store release or APK.
+Use `out/RYZOD-Roku-0.3.0.zip` directly; do not unzip it before uploading. This is a developer sideload build, not a Roku Store release or APK.
 
 1. Enable developer mode on your Roku: press **Home three times, Up twice, Right, Left, Right, Left, Right**. Follow Roku's prompts, accept the developer agreement, set a password, and restart. Note the Roku IP address shown there.
-2. On a computer on the same network, open `http://ROKU-IP`, sign in as `rokudev` with that password, and upload/install the ZIP. Installing replaces the existing developer channel on that Roku.
+2. On a phone or computer on the same network, open `http://ROKU-IP`, sign in as `rokudev` with that password, and upload/install the ZIP. Installing replaces the existing developer channel on that Roku.
 3. Open RYZOD and enter your Xtream host/username/password or M3U URL. The three-page keyboard includes URL symbols; `*` changes pages, Replay deletes, and Back cancels.
 4. Use D-pad and OK. In Live TV, Up from the first channel opens Categories / Update guide / Picture. Back returns to the menu. Movies/Series expose Categories above the first poster row and through `*`.
 5. Fullscreen OK shows the mini controls. Back first hides them, then returns to the guide/preview. Live/seek/track controls use the stream's native capabilities.

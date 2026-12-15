@@ -7,8 +7,10 @@ const brs=require('brs-node');
 const root=path.resolve(__dirname,'..');
 test('real Task worker authenticates, loads wrapped catalog and guide, and returns HTTP failures', {timeout:30000}, async()=>{
  let requests=[];
+ let diagnostics=0;
  const server=http.createServer((req,res)=>{
    const u=new URL(req.url,'http://local');requests.push(u);
+   if(req.method==='HEAD' && req.url==='/'){diagnostics++;res.writeHead(405);res.end();return;}
    res.setHeader('Content-Type','application/json');
    if(u.pathname==='/api/playback'){
     assert.equal(req.headers.authorization,'Bearer pairing-token');
@@ -25,7 +27,7 @@ test('real Task worker authenticates, loads wrapped catalog and guide, and retur
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const url=`http://127.0.0.1:${server.address().port}`;
  const map=new Map();
- for(const file of ['manifest','source/core/Provider.brs','source/core/Guide.brs','components/RequestTask.xml','components/RequestTask.brs'])map.set(file,new Blob([fs.readFileSync(path.join(root,file))]));
+ for(const file of ['manifest','source/core/Provider.brs','source/core/Guide.brs','components/RequestTask.xml','components/RequestTask.brs','components/ConnectionTest.xml','components/ConnectionTest.brs'])map.set(file,new Blob([fs.readFileSync(path.join(root,file))]));
  map.set('source/main.brs',new Blob([`sub Main()
  screen=createObject("roSGScreen")
  scene=screen.createScene("NetScene")
@@ -48,6 +50,19 @@ test('real Task worker authenticates, loads wrapped catalog and guide, and retur
  r=fetch({id:5,generation:3,kind:"playbackLease",playlist:p,companion:"${url}",token:"pairing-token",reservation:{client:"roku-test",scope:"p1",maxStreams:1}})
  expect(r.ok,"lease request")
  if r.ok then expect(r.data.allowed,"lease approval")
+ diagnostic=createObject("roSGNode","ConnectionTest")
+ diagnostic.targets={fixture:"${url}"}
+ port=createObject("roMessagePort")
+ diagnostic.observeField("progress",port)
+ diagnostic.control="run"
+ msg=wait(6000,port)
+ if type(msg)="roSGNodeEvent"
+     sample=msg.getData().metrics.fixture
+     expect(sample.attempts=1 and sample.replies=1,"HTTP error status is a reply")
+ else
+     print "TASK_FAILED: missing connection test sample"
+ end if
+ diagnostic.control="stop"
  print "TASK_PASSED"
  screen.close()
 end sub
@@ -67,6 +82,6 @@ end sub
 `]));
  map.set('components/NetScene.xml',new Blob(['<component name="NetScene" extends="Scene"><children /></component>']));
  let log='';brs.subscribeHost('test',(event,data)=>{if(event==='message' && typeof data==='string'){log+=data+'\n';if(data.startsWith('error')||data.startsWith('warning'))console.error(data);}});
- try{const payload=await brs.createPayloadFromFileMap(map,{developerId:'ryzod-network-test',localIps:['127.0.0.1']});payload.extensions=[brs.SupportedExtension.SceneGraph];payload.device.extensions=new Map([[brs.SupportedExtension.SceneGraph,'brs-sg.node.js']]);const timer=setTimeout(()=>brs.terminateApp(),25000);const result=await brs.executeApp(payload);clearTimeout(timer);assert.match(log,/TASK_PASSED/,log);assert.doesNotMatch(log,/TASK_FAILED|BRIGHTSCRIPT: ERROR|EXIT_BRIGHTSCRIPT_CRASH/,log);assert.ok(requests.length>=5);assert.equal(requests[0].searchParams.get('username'),'u/a');assert.equal(requests[0].searchParams.get('password'),'p?&');}
+ try{const payload=await brs.createPayloadFromFileMap(map,{developerId:'ryzod-network-test',localIps:['127.0.0.1']});payload.extensions=[brs.SupportedExtension.SceneGraph];payload.device.extensions=new Map([[brs.SupportedExtension.SceneGraph,'brs-sg.node.js']]);const timer=setTimeout(()=>brs.terminateApp(),25000);const result=await brs.executeApp(payload);clearTimeout(timer);assert.match(log,/TASK_PASSED/,log);assert.doesNotMatch(log,/TASK_FAILED|BRIGHTSCRIPT: ERROR|EXIT_BRIGHTSCRIPT_CRASH/,log);assert.ok(requests.length>=5);assert.equal(diagnostics,1);assert.equal(requests[0].searchParams.get('username'),'u/a');assert.equal(requests[0].searchParams.get('password'),'p?&');}
  finally{brs.unsubscribeHost('test');await brs.terminateApp();await new Promise(r=>server.close(r));}
 });

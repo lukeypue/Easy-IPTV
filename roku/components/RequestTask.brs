@@ -145,7 +145,7 @@ function RequestHttp(url as string, method = "GET" as string, body = "" as strin
     transfer.setUrl(url)
     transfer.setCertificatesFile("common:/certs/ca-bundle.crt")
     transfer.initClientCertificates()
-    transfer.addHeader("User-Agent","RYZOD-Roku/0.1.0")
+    transfer.addHeader("User-Agent","RYZOD-Roku/0.3.0")
     transfer.enableEncodings(true)
     if token <> "" then transfer.addHeader("Authorization","Bearer " + token)
     if method = "POST"

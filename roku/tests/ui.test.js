@@ -17,19 +17,48 @@ expect(scene.findNode("keyboard").visible,"keyboard opens")
 scene.findNode("keyboard").callFunc("onKeyEvent","back",true)
 expect(not scene.findNode("keyboard").visible,"keyboard closes")
 `));
-test('native three-page keyboard wraps and commits URL punctuation',async()=>run(`
+test('Done transfers focus on every Xtream field and Cancel preserves the value',async()=>run(`
+scene.callFunc("onKeyEvent","OK",true)
 k=scene.findNode("keyboard")
-k.value="https:"
-k.opened=true
-k.callFunc("onKeyEvent","options",true)
-k.callFunc("onKeyEvent","options",true)
-k.callFunc("onKeyEvent","OK",true)
-expect(k.value="https:/","symbols")
-k.callFunc("onKeyEvent","left",true)
-k.callFunc("onKeyEvent","OK",true)
-expect(k.value="https:/$","left wrap")
+content=scene.findNode("content")
+scene.callFunc("onKeyEvent","down",true)
+for each title in ["Server address","Username","Password"]
+ scene.callFunc("onKeyEvent","OK",true)
+ expect(k.visible and k.hasFocus() and k.title=title,"open "+title)
+ k.callFunc("onKeyEvent","Lit_x",true)
+ k.callFunc("onKeyEvent","up",true)
+ k.callFunc("onKeyEvent","up",true)
+ k.callFunc("onKeyEvent","right",true)
+ k.callFunc("onKeyEvent","right",true)
+ k.callFunc("onKeyEvent","OK",true)
+ expect(not k.visible and content.hasFocus(),"form owns remote after Done for "+title)
+ expect(not k.callFunc("onKeyEvent","down",true),"hidden keyboard ignores remote")
+end for
+scene.callFunc("onKeyEvent","up",true)
+scene.callFunc("onKeyEvent","OK",true)
+expect(k.title="Password" and k.value="x" and k.password,"back from Connect to saved password")
+k.callFunc("onKeyEvent","Lit_y",true)
 k.callFunc("onKeyEvent","back",true)
-expect(k.value="https:","cancel restores")
+scene.callFunc("onKeyEvent","OK",true)
+expect(k.value="x" and k.hasFocus(),"cancel keeps password")
+`));
+test('M3U Next opens the link editor and Done returns to Connect',async()=>run(`
+scene.callFunc("onKeyEvent","down",true)
+scene.callFunc("onKeyEvent","OK",true)
+scene.callFunc("onKeyEvent","OK",true)
+k=scene.findNode("keyboard")
+k.callFunc("onKeyEvent","up",true)
+k.callFunc("onKeyEvent","up",true)
+k.callFunc("onKeyEvent","right",true)
+k.callFunc("onKeyEvent","OK",true)
+expect(k.visible and k.title="Playlist link" and k.hasFocus(),"M3U Next opens URL")
+k.callFunc("onKeyEvent","options",true)
+k.callFunc("onKeyEvent","down",true)
+k.callFunc("onKeyEvent","down",true)
+k.callFunc("onKeyEvent","OK",true)
+expect(k.value=":","symbols")
+k.callFunc("onKeyEvent","back",true)
+expect(not k.visible and scene.findNode("content").hasFocus(),"cancel M3U")
 `));
 test('native horizontal actions wrap and Back cancels',async()=>run(`
 a=scene.findNode("actions")
@@ -271,5 +300,56 @@ sub regressionHook()
  if not found then print "UI_FAILED: missing End pause"
  if not measured then print "UI_FAILED: native measurement labels"
  m.video=original
+end sub
+`));
+
+test('search keyboard Down reaches results and settings popup returns to the connection test', async()=>run(`scene.callFunc("regressionHook")`, `
+sub regressionHook()
+ m.loaded.live="all"
+ m.items.live=[{id:"1",kind:"live",title:"Query",url:"http://one/1.m3u8"}]
+ selectSection(3)
+ selectRow()
+ k=m.keyboard
+ k.callFunc("onKeyEvent","Lit_query",true)
+ k.callFunc("onKeyEvent","up",true)
+ k.callFunc("onKeyEvent","up",true)
+ k.callFunc("onKeyEvent","down",true)
+ if k.visible or m.row<>3 or m.rows[m.row].title<>"Query" then print "UI_FAILED: results focus"
+ m.searchActivity=NowSeconds()-181
+ onPlaybackTick()
+ if m.query<>"" or m.recentQueries.count()<>1 then print "UI_FAILED: idle search"
+ selectSection(7)
+ editSetting("internet")
+ if m.rows[m.row].type<>"diagStart" or k.visible then print "UI_FAILED: test entry"
+ onKeyEvent("down",true)
+ onKeyEvent("OK",true)
+ k.callFunc("onKeyEvent","Lit_https://example.org/path?secret=1",true)
+ k.callFunc("onKeyEvent","up",true)
+ k.callFunc("onKeyEvent","up",true)
+ k.callFunc("onKeyEvent","OK",true)
+ if m.diagTargets.Custom<>"https://example.org" or k.visible or not m.content.hasFocus() then print "UI_FAILED: test address"
+ onKeyEvent("back",true)
+ if m.mode<>"home" or m.section<>"settings" then print "UI_FAILED: test back"
+end sub
+`));
+
+test('whole-series favorites appear and can be removed from Favorites',async()=>run(`scene.callFunc("regressionHook")`, `
+sub regressionHook()
+ m.store.playlists=[{type:"xtream",name:"One",host:"http://one",user:"u",pass:"p"}]
+ m.store.active=0
+ m.store.favorites={}
+ series={kind:"series",id:"1",title:"Favorite show"}
+ m.items.series=[series]
+ m.loaded.series="all"
+ m.selectedSeries=series
+ toggleFavorite(favoriteTarget({kind:"episode",id:"2"}))
+ selectSection(8)
+ if m.rows.count()<>2 then print "UI_FAILED: favorite missing"
+ m.row=1
+ selectRow()
+ if m.actions.actions[1].title<>"Unfavorite" then print "UI_FAILED: favorite action"
+ m.actions.callFunc("onKeyEvent","right",true)
+ m.actions.callFunc("onKeyEvent","OK",true)
+ if m.rows.count()<>1 then print "UI_FAILED: removing favorite"
 end sub
 `));

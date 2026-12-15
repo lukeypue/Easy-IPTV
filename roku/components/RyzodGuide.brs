@@ -1,6 +1,7 @@
 sub init()
     m.body = m.top.findNode("body")
     m.row = 0
+    m.firstRow = 0
     m.cell = 0
     m.toolbar = -1
     m.top.channels = []
@@ -29,7 +30,7 @@ end sub
 function visibleChannels() as object
     result = []
     if not IsList(m.top.channels) then return result
-    start = int(m.row/8)*8
+    start = guideFirstRow()
     for i = start to start+7
         if i < m.top.channels.count() then result.push(m.top.channels[i])
     end for
@@ -64,7 +65,7 @@ sub drawGuide()
         UiLabel(m.body,"No channels in this category. Choose Categories or refresh.",10,155,930,100,23)
         return
     end if
-    first = int(m.row/8)*8
+    first = guideFirstRow()
     for i = first to first+7
         if i < m.top.channels.count()
             y = 100+(i-first)*48
@@ -175,4 +176,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
     end if
     drawGuide()
     return true
+end function
+
+function guideFirstRow() as integer
+    if m.firstRow > m.row then m.firstRow = m.row
+    if m.firstRow < m.row-7 then m.firstRow = m.row-7
+    return m.firstRow
 end function

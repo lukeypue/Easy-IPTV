@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component name="RyzodScene" extends="Scene">
- <interface><field id="exitRequested" type="boolean" alwaysNotify="true" /></interface>
+ <interface><function name="restoreFocus" /><field id="exitRequested" type="boolean" alwaysNotify="true" /></interface>
  <script type="text/brightscript" uri="pkg:/source/core/Provider.brs" />
  <script type="text/brightscript" uri="pkg:/source/core/Guide.brs" />
  <script type="text/brightscript" uri="pkg:/source/core/State.brs" />
@@ -8,7 +8,7 @@
  <script type="text/brightscript" uri="pkg:/source/UI.brs" />
  <script type="text/brightscript" uri="pkg:/components/RyzodScene.brs" />
  <children>
-  <Group id="shell">
+  <Group id="shell" focusable="true">
    <Rectangle width="1280" height="720" color="0x07111FFF" />
    <Poster uri="pkg:/images/brand.png" translation="[1095,18]" width="150" height="70" loadDisplayMode="scaleToFit" />
    <Label id="title" translation="[268,28]" width="620" height="54" font="font:LargeBoldSystemFont" color="0xF2F3F5FF" />
@@ -16,7 +16,7 @@
    <Label id="clock" translation="[1040,105]" width="200" height="40" horizAlign="right" font="font:SmallSystemFont" color="0xBFEFFFFF" />
    <Rectangle translation="[245,130]" width="2" height="542" color="0xFFFFFFFF" />
    <Group id="rail" translation="[28,144]" />
-   <Group id="content" translation="[268,150]" />
+   <Group id="content" focusable="true" translation="[268,150]" />
    <RyzodGuide id="guide" translation="[268,142]" visible="false" />
    <Label id="status" translation="[268,664]" width="950" height="38" font="font:SmallestSystemFont" color="0xBFEFFFFF" />
   </Group>

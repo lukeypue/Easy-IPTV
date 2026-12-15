@@ -86,23 +86,21 @@ expect(ValidateSchedule(1000,1501,60).ok=false,"step")
 expect(ValidateSchedule(1000,1500,0).ok=false,"duration")
 `);
 check('keyboard wraps in both directions and includes URL symbols on three pages',`
-expect(KeyboardPages().count()=3,"pages")
-expect(KeyboardMove(9,"right",10,50)=0,"right wrap")
-expect(KeyboardMove(10,"left",10,50)=19,"left wrap")
-expect(KeyboardMove(2,"up",10,50)=42,"up wrap")
-s=""
-for each page in KeyboardPages()
-for each k in page
-s=s+k
-end for
-end for
-expect(instr(1,s,"/")>0 and instr(1,s,":")>0 and instr(1,s,"&")>0,"symbols")
+rows=KeyboardRows(0,false,true)
+expect(rows[1].join("")="qwertyuiop","qwerty")
+expect(rows[5][2]="Done","login done")
+upper=KeyboardRows(0,true,false)
+expect(upper[1][0]="Q","shift")
+symbols=KeyboardRows(1,false,false)
+expect(symbols[2][3]="/" and symbols[2][0]=":","url symbols")
+accents=KeyboardRows(2,false,false)
+expect(accents[0][1]="á","accent page")
 `);
 check('action rows put playback first and Close last with conditional job actions',`
 r=ItemActions("live","",false)
 expect(r[0].id="watch" and r[r.count()-1].id="close","live")
 r=ItemActions("movies","",true)
-expect(r[0].id="play" and r[1].id="download","movie")
+expect(r[0].id="play" and r[1].id="favorite" and r[2].id="download","movie")
 r=ItemActions("downloads","paused",false)
 expect(r[0].id="play" and r[1].id="resume" and r[r.count()-1].id="close","download")
 `);
@@ -138,4 +136,11 @@ expect(SeekTarget("live",0,0,100,300,200,-300)=100,"buffer start")
 expect(SeekTarget("live",0,0,100,300,200,300)=300,"buffer end")
 expect(SeekTarget("live",0,0,0,0,0,-30)=invalid,"no buffer")
 expect(SeekTarget("movies",50,100,0,0,0,100)=99,"VOD end")
+`);
+
+check('connection test probes only origins',`
+expect(DiagnosticOrigin("https://EXAMPLE.org:443/api/u/password?token=s")="https://example.org:443","strip path")
+expect(DiagnosticOrigin("user:password@example.org")="","reject embedded credentials")
+expect(DiagnosticOrigin("example.org:8090")="https://example.org:8090","custom port")
+expect(DiagnosticOrigin("https://example.org:99999")="","invalid port")
 `);

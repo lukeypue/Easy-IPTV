@@ -236,3 +236,18 @@ sub AppendEpisodes(result as object, rows as object, playlist as object, fallbac
         end if
     end for
 end sub
+
+function DiagnosticOrigin(raw as string) as string
+    address = raw.trim()
+    if address = "" then return ""
+    if instr(1,address,"://") = 0 then address = "https://"+address
+    pattern = createObject("roRegex","^(https?://)([a-z0-9.-]+|\[[a-f0-9:]+\])(:([0-9]+))?([/?#].*)?$","i")
+    parts = pattern.match(address)
+    if parts.count() < 3 then return ""
+    port = ""
+    if parts.count() > 4 and parts[3] <> ""
+        if val(parts[4]) < 1 or val(parts[4]) > 65535 then return ""
+        port = parts[3]
+    end if
+    return lcase(parts[1]+parts[2])+port
+end function
