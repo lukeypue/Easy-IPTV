@@ -2,6 +2,7 @@
 <component name="RyzodActions" extends="Group">
  <interface>
   <field id="title" type="string" />
+  <field id="showUpdateCode" type="boolean" />
   <field id="description" type="string" />
   <field id="actions" type="array" />
   <field id="opened" type="boolean" alwaysNotify="true" onChange="openActions" />

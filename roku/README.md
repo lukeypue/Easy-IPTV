@@ -1,18 +1,20 @@
-# RYZOD Media Player for Roku 0.3.0
+# RYZOD Media Player for Roku 0.4.0
 
-See [the release notes](UPDATE_0.3.0.md) for the login, keyboard, search and connection test updates.
+[Download RYZOD-Roku-0.4.0.zip](https://github.com/lukeypue/Easy-IPTV/releases/download/roku-v0.4.0/RYZOD-Roku-0.4.0.zip)
+
+On your phone, open the Roku developer installer, select the downloaded ZIP and choose **Replace**. See [the release notes](UPDATE_0.4.0.md) for the guide and remote changes.
 
 Includes the RYZOD artwork, eight matching menu sections (Live TV, Movies, Series, Search, Downloads, Recordings, Playlists, Settings), Xtream/M3U sign-in, three saved playlists, scoped favorites, category/poster browsing, seasons/episodes, literal search, live guide, picture preview, one fullscreen player with mini controls, VOD resume, audio/caption selection, and companion-backed recording/download controls. Content and guide data come from your own provider.
 
 ## Install on Roku
 
-Use `out/RYZOD-Roku-0.3.0.zip` directly; do not unzip it before uploading. This is a developer sideload build, not a Roku Store release or APK.
+Use `out/RYZOD-Roku-0.4.0.zip` directly; do not unzip it before uploading. This is a developer sideload build, not a Roku Store release or APK.
 
 1. Enable developer mode on your Roku: press **Home three times, Up twice, Right, Left, Right, Left, Right**. Follow Roku's prompts, accept the developer agreement, set a password, and restart. Note the Roku IP address shown there.
 2. On a phone or computer on the same network, open `http://ROKU-IP`, sign in as `rokudev` with that password, and upload/install the ZIP. Installing replaces the existing developer channel on that Roku.
 3. Open RYZOD and enter your Xtream host/username/password or M3U URL. The three-page keyboard includes URL symbols; `*` changes pages, Replay deletes, and Back cancels.
-4. Use D-pad and OK. In Live TV, Up from the first channel opens Categories / Update guide / Picture. Back returns to the menu. Movies/Series expose Categories above the first poster row and through `*`.
-5. Fullscreen OK shows the mini controls. Back first hides them, then returns to the guide/preview. Live/seek/track controls use the stream's native capabilities.
+4. Use D-pad and OK. Left from the channel column or first poster column opens categories. Left again opens the main menu. Right or OK selects a category. In fullscreen live playback, OK with the controls hidden opens the guide at the playing channel.
+5. Up or Down while watching live opens controls. Back first hides them, then returns to the guide/preview. Live/seek/track controls use the stream's native capabilities.
 
 For saved recordings and downloads, use `out/RYZOD-Companion-0.1.0.zip` and its README. Pair its LAN address and token in Settings. Recording confirmation preserves complete program times; manual schedules support the next seven days in five-minute increments. Stop/delete actions require confirmation.
 

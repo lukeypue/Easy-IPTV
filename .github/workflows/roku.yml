@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: ryzod-roku-release-030
+  group: ryzod-roku-release-040
   cancel-in-progress: true
 jobs:
   verify:
@@ -32,9 +32,9 @@ jobs:
       - run: npm run verify
       - uses: actions/upload-artifact@v4
         with:
-          name: RYZOD-Roku-0.3.0
+          name: RYZOD-Roku-0.4.0
           path: |
-            roku/out/RYZOD-Roku-0.3.0.zip
+            roku/out/RYZOD-Roku-0.4.0.zip
             roku/out/RYZOD-Companion-0.1.0.zip
             roku/out/SHA256SUMS.txt
             roku/README.md
@@ -44,10 +44,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view roku-v0.3.0 >/dev/null 2>&1; then
-            git fetch origin refs/tags/roku-v0.3.0:refs/tags/roku-v0.3.0
-            test "$(git rev-parse 'roku-v0.3.0^{commit}')" = "$GITHUB_SHA" || { echo 'This version is already published from another commit; increment the version.'; exit 1; }
-            gh release upload roku-v0.3.0 out/RYZOD-Roku-0.3.0.zip out/RYZOD-Companion-0.1.0.zip out/SHA256SUMS.txt --clobber
+          if gh release view roku-v0.4.0 >/dev/null 2>&1; then
+            git fetch origin refs/tags/roku-v0.4.0:refs/tags/roku-v0.4.0
+            test "$(git rev-parse 'roku-v0.4.0^{commit}')" = "$GITHUB_SHA" || { echo 'This version is already published from another commit; increment the version.'; exit 1; }
+            gh release upload roku-v0.4.0 out/RYZOD-Roku-0.4.0.zip out/RYZOD-Companion-0.1.0.zip out/SHA256SUMS.txt --clobber
           else
-            gh release create roku-v0.3.0 out/RYZOD-Roku-0.3.0.zip out/RYZOD-Companion-0.1.0.zip out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "RYZOD Roku 0.3.0 — Login, keyboard and connection test update" --notes-file UPDATE_0.3.0.md --prerelease --latest=false
+            gh release create roku-v0.4.0 out/RYZOD-Roku-0.4.0.zip out/RYZOD-Companion-0.1.0.zip out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "RYZOD Roku 0.4.0 — Live guide and remote navigation" --notes-file UPDATE_0.4.0.md --prerelease --latest=false
           fi

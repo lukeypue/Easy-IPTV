@@ -7,12 +7,17 @@ sub runRequest()
     response = {id:r.id,generation:r.generation,kind:r.kind,ok:false,error:"Couldn't reach your service. Check the address and try again.",data:invalid,channelId:FieldText(r,"channelId")}
     p = r.playlist
     format = FieldText(r,"liveFormat","hls")
-    if r.kind = "connect"
+    if r.kind = "rokuUpdate"
+        response = CheckRokuUpdate(response)
+    else if r.kind = "liveCategories"
+        net = RequestHttp(ApiUrl(p,"get_live_categories"))
+        if net.ok then response = SuccessResponse(response,NormalizeCategories(parseJson(net.body)))
+    else if r.kind = "connect"
         if p.type = "m3u"
             net = RequestHttp(p.url)
             if net.ok
                 data = ParseM3u(net.body)
-                if data.ok then response = SuccessResponse(response,data)
+                if data.ok then response = SuccessResponse(response,GroupM3u(data)) else response.error = data.error
             else
                 response.error = net.error
             end if
@@ -37,7 +42,7 @@ sub runRequest()
             net = RequestHttp(p.url)
             if net.ok
                 data = ParseM3u(net.body)
-                if data.ok then response = SuccessResponse(response,data)
+                if data.ok then response = SuccessResponse(response,GroupM3u(data)) else response.error = data.error
             else
                 response.error = net.error
             end if
@@ -52,8 +57,10 @@ sub runRequest()
                 catAction = "get_series_categories"
             end if
             cats = []
-            catResponse = RequestHttp(ApiUrl(p,catAction))
-            if catResponse.ok then cats = NormalizeCategories(parseJson(catResponse.body))
+            if kind <> "live"
+                catResponse = RequestHttp(ApiUrl(p,catAction))
+                if catResponse.ok then cats = NormalizeCategories(parseJson(catResponse.body))
+            end if
             params = {}
             category = FieldText(r,"category")
             if category <> "" and category <> "all" and category <> "favorites" then params.category_id = category
@@ -77,6 +84,33 @@ sub runRequest()
             if IsMap(raw) then response = SuccessResponse(response,{items:ParseEpisodes(raw,p),info:raw.info})
         else
             response.error = net.error
+        end if
+    else if r.kind = "xmltvPage"
+        body = ""
+        fs = createObject("roFileSystem")
+        if fs.exists(r.cachePath) then body = readAsciiFile(r.cachePath)
+        if body = ""
+            net = RequestHttp(r.epgUrl)
+            if net.ok
+                body = net.body
+                writeAsciiFile(r.cachePath,body)
+            else
+                response.error = net.error
+            end if
+        end if
+        if body <> ""
+            wanted = {}
+            for each channel in r.channels
+                if channel.epgId <> "" then wanted[channel.epgId] = true
+            end for
+            parsed = ParseXmltvBatch(body,wanted)
+            schedules = {}
+            for each channel in r.channels
+                programs = []
+                if parsed.doesExist(channel.epgId) then programs = parsed[channel.epgId]
+                schedules[channel.id] = programs
+            end for
+            response = SuccessResponse(response,schedules)
         end if
     else if r.kind = "epg"
         if p.type = "m3u"
@@ -145,7 +179,7 @@ function RequestHttp(url as string, method = "GET" as string, body = "" as strin
     transfer.setUrl(url)
     transfer.setCertificatesFile("common:/certs/ca-bundle.crt")
     transfer.initClientCertificates()
-    transfer.addHeader("User-Agent","RYZOD-Roku/0.3.0")
+    transfer.addHeader("User-Agent","RYZOD-Roku/0.4.0")
     transfer.enableEncodings(true)
     if token <> "" then transfer.addHeader("Authorization","Bearer " + token)
     if method = "POST"
@@ -172,4 +206,34 @@ function RequestHttp(url as string, method = "GET" as string, body = "" as strin
     end while
     transfer.asyncCancel()
     return {ok:false,body:"",error:"The service took too long to respond. Try again."}
+end function
+
+function CheckRokuUpdate(response as object) as object
+    api = "https://api.github.com/repos/lukeypue/Easy-IPTV/"
+    net = RequestHttp(api+"git/matching-refs/tags/roku-v")
+    response.error = "Could not check published Roku builds. Please try again."
+    if not net.ok then return response
+    tags = parseJson(net.body)
+    if not IsList(tags) then return response
+    latest = "0.0.0"
+    prefix = "refs/tags/roku-v"
+    for each tag in tags
+        ref = FieldText(tag,"ref")
+        if left(ref,len(prefix)) = prefix
+            version = mid(ref,len(prefix)+1)
+            if RokuVersionNumber(version) > RokuVersionNumber(latest) then latest = version
+        end if
+    end for
+    if latest = "0.0.0" then return response
+    net = RequestHttp(api+"releases/tags/roku-v"+latest)
+    if not net.ok then return response
+    release = parseJson(net.body)
+    if not IsMap(release) then return response
+    if release.draft = true or not IsList(release.assets) then return response
+    for each asset in release.assets
+        if FieldText(asset,"name") = "RYZOD-Roku-"+latest+".zip" and FieldText(asset,"state") = "uploaded"
+            return SuccessResponse(response,{version:latest})
+        end if
+    end for
+    return response
 end function

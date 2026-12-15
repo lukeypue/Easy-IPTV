@@ -58,13 +58,22 @@ function ParseXmltvTime(text as string) as integer
 end function
 
 function ParseXmltv(raw as string, channelId as string) as object
-    result = []
+    wanted = {}
+    wanted[channelId] = true
+    schedules = ParseXmltvBatch(raw,wanted)
+    if schedules.doesExist(channelId) then return schedules[channelId]
+    return []
+end function
+
+function ParseXmltvBatch(raw as string,wanted as object) as object
+    result = {}
     xml = createObject("roXMLElement")
     if not xml.parse(raw) then return result
     nodes = xml.getNamedElements("programme")
     for each node in nodes
         attrs = node.getAttributes()
-        if FieldText(attrs,"channel") = channelId
+        id = FieldText(attrs,"channel")
+        if wanted.doesExist(id)
             start = ParseXmltvTime(FieldText(attrs,"start"))
             finish = ParseXmltvTime(FieldText(attrs,"stop"))
             if start > 0 and finish > start
@@ -74,11 +83,15 @@ function ParseXmltv(raw as string, channelId as string) as object
                 descriptions = node.getNamedElements("desc")
                 if titles.count() > 0 then title = titles[0].getText()
                 if descriptions.count() > 0 then desc = descriptions[0].getText()
-                result.push({start: start, end: finish, title: title, desc: desc, gap: false})
+                if not result.doesExist(id) then result[id] = []
+                result[id].push({start: start, end: finish, title: title, desc: desc, gap: false})
             end if
         end if
     end for
-    return SortPrograms(result)
+    for each id in result
+        result[id] = SortPrograms(result[id])
+    end for
+    return result
 end function
 
 function SortPrograms(programs as object) as object

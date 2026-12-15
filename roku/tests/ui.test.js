@@ -96,12 +96,11 @@ expect(s.visible,"arrows stay in dialog")
 s.callFunc("onKeyEvent","back",true)
 expect(not s.visible and s.cancelled,"cancel")
 `));
-test('native empty catalogs still expose a category control and header navigation',async()=>run(`
+test('empty movie catalog opens categories from the left edge',async()=>run(`
 scene.callFunc("selectSection",1)
 expect(scene.findNode("content").getChildCount()>0,"empty screen usable")
-scene.callFunc("onKeyEvent","up",true)
-scene.callFunc("onKeyEvent","OK",true)
-expect(scene.findNode("content").getChildCount()>3,"category choices")
+scene.callFunc("onKeyEvent","left",true)
+expect(scene.findNode("rail").visible and scene.findNode("rail").getChildCount()>=3,"category choices")
 `));
 
 test('guide Up crosses six-row pages',async()=>run(`
@@ -127,7 +126,7 @@ sub regressionHook()
  if m.previousChannel<>invalid then print "UI_FAILED: previous playlist retained"
  m.catalogId=999
  m.selectedSeries={title:"Late series"}
- selectSection(7)
+ selectSection(8)
  event={data:{id:999,generation:m.generation,kind:"episodes",ok:true,data:{items:[]}},getData:regressionData}
  onCatalogResponse(event)
  if m.view<>"items" or m.section<>"settings" then print "UI_FAILED: stale episodes"
@@ -251,10 +250,10 @@ sub regressionHook()
  visible=m.guide.callFunc("visibleChannels")
  if visible.count()<>8 then print "UI_FAILED: expected eight visible channels"
  m.guide.callFunc("onKeyEvent","left",true)
- if m.view<>"categories" or not m.content.visible then print "UI_FAILED: first Left must show categories"
+ if m.focus<>"categories" or not m.rail.visible or not m.guide.visible then print "UI_FAILED: categories must appear beside guide"
  onKeyEvent("left",true)
  if m.focus<>"rail" then print "UI_FAILED: second Left must show main menu"
- m.menuIndex=7:onKeyEvent("OK",true)
+ m.menuIndex=8:onKeyEvent("OK",true)
  if m.section<>"settings" then print "UI_FAILED: Settings OK must enter"
 end sub
 `));
@@ -307,7 +306,7 @@ test('search keyboard Down reaches results and settings popup returns to the con
 sub regressionHook()
  m.loaded.live="all"
  m.items.live=[{id:"1",kind:"live",title:"Query",url:"http://one/1.m3u8"}]
- selectSection(3)
+ selectSection(4)
  selectRow()
  k=m.keyboard
  k.callFunc("onKeyEvent","Lit_query",true)
@@ -318,7 +317,7 @@ sub regressionHook()
  m.searchActivity=NowSeconds()-181
  onPlaybackTick()
  if m.query<>"" or m.recentQueries.count()<>1 then print "UI_FAILED: idle search"
- selectSection(7)
+ selectSection(8)
  editSetting("internet")
  if m.rows[m.row].type<>"diagStart" or k.visible then print "UI_FAILED: test entry"
  onKeyEvent("down",true)
@@ -343,7 +342,7 @@ sub regressionHook()
  m.loaded.series="all"
  m.selectedSeries=series
  toggleFavorite(favoriteTarget({kind:"episode",id:"2"}))
- selectSection(8)
+ selectSection(3)
  if m.rows.count()<>2 then print "UI_FAILED: favorite missing"
  m.row=1
  selectRow()
@@ -352,4 +351,60 @@ sub regressionHook()
  m.actions.callFunc("onKeyEvent","OK",true)
  if m.rows.count()<>1 then print "UI_FAILED: removing favorite"
 end sub
+`));
+
+test('large live lineup reuses visible rows under sustained D-pad input',async()=>run(`
+g=scene.findNode("guide")
+channels=[]
+for i=0 to 4999
+ channels.push({id:i.toStr(),title:"Channel "+i.toStr(),kind:"live"})
+end for
+g.channels=channels
+body=g.findNode("body")
+stationary=body.getChild(1)
+for i=1 to 60
+ g.callFunc("onKeyEvent","down",true)
+ g.callFunc("onKeyEvent","up",true)
+end for
+expect(body.getChild(1).isSameNode(stationary),"arrow repeat must preserve row nodes")
+for i=1 to 40
+ g.callFunc("onKeyEvent","down",true)
+end for
+expect(body.getChildCount()<=9,"only header and eight rows mounted")
+g.callFunc("onKeyEvent","OK",true)
+expect(g.selected.channel.id="40","correct selection after sustained scroll")
+`));
+
+test('entering Live preserves the in-flight lineup, and guide refresh preserves the side rail',async()=>run(`scene.callFunc("regressionHook")`, `
+sub regressionHook()
+ m.mode="home":m.store.playlists=[{host:"http://example",type:"xtream",user:"u",pass:"p"}]
+ m.store.active=0:m.store.settings.lastTune=false
+ m.catalogTask=createObject("roSGNode","RequestTask")
+ m.catalogRequest={kind:"catalog",mediaKind:"live",category:"all"}
+ m.catalogId=42
+ selectSection(0)
+ if m.catalogId<>42 then print "UI_FAILED: cancelled pending lineup"
+ openCategories()
+ payload={items:[{kind:"live",id:"p",title:"Paw Patrol",category:"kids",url:"http://example/live.m3u8",format:"hls"}],categories:[{id:"kids",title:"Kids"}],mediaKind:"live",category:"all"}
+ event={data:{generation:m.generation,id:42,kind:"catalog",ok:true,data:payload},getData:responseData}
+ onCatalogResponse(event)
+ if m.focus<>"categories" or not m.rail.visible or not m.guide.visible then print "UI_FAILED: background response stole focus"
+ onKeyEvent("down",true)
+ onKeyEvent("right",true)
+ if m.category.live<>"kids" or m.guideRows.count()<>1 then print "UI_FAILED: Right did not open Kids guide"
+ selectSection(4)
+ m.searchScope="live"
+ submitSearch("Paw Patrol",true)
+ m.actionItem=m.rows[m.row]
+ startPlayback(m.actionItem,true)
+ if not m.playerInput.hasFocus() then print "UI_FAILED: player did not own remote"
+ onKeyEvent("back",true)
+ if m.fullscreen or m.section<>"search" or m.rows[m.row].id<>"p" then print "UI_FAILED: Back lost search result"
+ startPlayback(m.actionItem,true)
+ onKeyEvent("OK",true)
+ if m.fullscreen or not m.guide.hasFocus() or m.section<>"live" then print "UI_FAILED: guide unavailable from live search"
+end sub
+function responseData() as object
+ return m.data
+end function
 `));

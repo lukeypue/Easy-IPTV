@@ -18,7 +18,7 @@ sub buildKeyboard()
     m.rows = KeyboardRows(m.page,m.upper,m.top.context="login")
     ClearGroup(m.body)
     UiBox(m.body,0,0,1280,720,"0x00000099")
-    UiBox(m.body,240,146,800,536,"0x8A5CFFFF")
+    UiBox(m.body,240,146,800,536,"0xCE752AFF")
     UiBox(m.body,243,149,794,530,"0x101C2DFF")
     UiLabel(m.body,m.top.title,260,156,760,38,25)
     UiBox(m.body,260,201,760,46,"0xF5B944FF")
@@ -50,9 +50,12 @@ sub highlight(enabled as boolean)
     button = m.buttons[m.row][m.column]
     color = "0x29445FFF"
     if enabled then color = "0xFF2FB9FF"
-    button.getChild(0).color = color
+    button.getChild(0).blendColor = color
+    fill = "0x16263AFF"
+    if enabled then fill = "0x94005AFF"
+    button.getChild(1).blendColor = fill
     labelColor = "0xF2F3F5FF"
-    if enabled then labelColor = "0x49E8FFFF"
+    if enabled then labelColor = "0xFFFFFFFF"
     button.getChild(2).color = labelColor
 end sub
 

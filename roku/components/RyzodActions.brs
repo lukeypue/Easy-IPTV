@@ -18,6 +18,10 @@ sub drawActions()
     UiBox(m.body,83,233,1114,274,"0x101C2DFF")
     UiLabel(m.body,m.top.title,110,245,1060,52,27)
     desc = UiLabel(m.body,m.top.description,110,300,1060,100,18,"0xBFEFFFFF")
+    if m.top.showUpdateCode
+        desc.width = 810
+        UiPoster(m.body,"pkg:/images/roku-updates.png",955,239,170,170)
+    end if
     desc.wrap = true
     desc.numLines = 3
     count = m.top.actions.count()

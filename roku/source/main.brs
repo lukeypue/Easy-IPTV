@@ -6,7 +6,7 @@ sub Main(args as dynamic)
     scene.observeField("exitRequested",port)
     screen.show()
     scene.callFunc("restoreFocus")
-    print "RYZOD Roku 0.3.0 started"
+    print "RYZOD Roku 0.4.0 started"
     while true
         msg = wait(0,port)
         if type(msg) = "roSGNodeEvent"

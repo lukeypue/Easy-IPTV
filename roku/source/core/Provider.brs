@@ -112,6 +112,9 @@ end function
 function NormalizeCatalog(rows as object, kind as string, playlist as object, liveFormat = "hls" as string) as object
     result = []
     seen = {}
+    mediaPath = "movie"
+    if kind = "live" then mediaPath = "live"
+    prefix = NormalizeHost(FieldText(playlist,"host"))+"/"+mediaPath+"/"+UrlEncode(FieldText(playlist,"user"))+"/"+UrlEncode(FieldText(playlist,"pass"))+"/"
     for each row in rows
         if IsMap(row)
             id = FieldText(row, "stream_id")
@@ -123,9 +126,9 @@ function NormalizeCatalog(rows as object, kind as string, playlist as object, li
                 if kind = "live"
                     ext = "m3u8"
                     if liveFormat = "ts" then ext = "ts"
-                    item.url = StreamUrl(playlist, "live", id, ext)
+                    item.url = prefix+UrlEncode(id)+"."+ext
                 else if kind = "movies"
-                    item.url = StreamUrl(playlist, "movie", id, FieldText(row, "container_extension", "mp4"))
+                    item.url = prefix+UrlEncode(id)+"."+UrlEncode(FieldText(row,"container_extension","mp4"))
                 end if
                 item.format = StreamFormat(item.url)
                 result.push(item)
@@ -250,4 +253,25 @@ function DiagnosticOrigin(raw as string) as string
         port = parts[3]
     end if
     return lcase(parts[1]+parts[2])+port
+end function
+
+function RokuVersionNumber(version as string) as integer
+    valid = createObject("roRegex","^[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}$","")
+    if not valid.isMatch(version) then return -1
+    parts = version.split(".")
+    return cint(val(parts[0]))*1000000+cint(val(parts[1]))*1000+cint(val(parts[2]))
+end function
+
+function GroupM3u(data as object) as object
+    items = {live:[],movies:[],series:[]}
+    cats = {live:[],movies:[],series:[]}
+    seen = {live:{},movies:{}}
+    for each item in data.items
+        items[item.kind].push(item)
+        if not seen[item.kind].doesExist(item.category)
+            seen[item.kind][item.category] = true
+            cats[item.kind].push({id:item.category,title:item.category})
+        end if
+    end for
+    return {items:items,categories:cats,epgUrl:data.epgUrl}
 end function

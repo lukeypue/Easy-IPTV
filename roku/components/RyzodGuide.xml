@@ -2,12 +2,15 @@
 <component name="RyzodGuide" extends="Group">
  <interface>
   <field id="channels" type="array" onChange="setChannels" />
-  <field id="epg" type="assocarray" onChange="drawGuide" />
+  <field id="epg" type="assocarray" onChange="scheduleChanged" />
   <field id="windowStart" type="integer" onChange="drawGuide" />
-  <field id="selectedIndex" type="integer" value="0" onChange="restoreSelection" />
+  <field id="selectedIndex" alwaysNotify="true" type="integer" value="0" onChange="restoreSelection" />
   <field id="selected" type="assocarray" alwaysNotify="true" />
   <field id="selectionChanged" type="integer" alwaysNotify="true" />
   <field id="command" type="string" alwaysNotify="true" />
+  <function name="setLineup" />
+  <field id="gridWidth" type="integer" value="948" />
+  <field id="emptyMessage" type="string" value="No channels in this category." />
   <function name="visibleChannels" />
   <function name="drawGuide" />
  </interface>

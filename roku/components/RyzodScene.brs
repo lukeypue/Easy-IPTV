@@ -1,11 +1,11 @@
 ' Native RYZOD application. Network I/O lives exclusively in RequestTask.
 sub init()
     m.top.backgroundColor = "0x07111FFF"
-    for each id in ["shell","rail","content","title","subtitle","clock","status","video","guide","keyboard","actions","mini","schedule","clockTimer","epgTimer","miniTimer","playbackTimer","jobsTimer"]
+    for each id in ["shell","rail","content","title","subtitle","clock","status","video","guide","divider","playerInput","keyboard","actions","mini","schedule","clockTimer","epgTimer","miniTimer","playbackTimer","jobsTimer"]
         m[id] = m.top.findNode(id)
     end for
-    m.menu = ["Live TV","Movies","Series","Search","Downloads","Recordings","Playlists","Settings","Favorites"]
-    m.sections = ["live","movies","series","search","downloads","recordings","playlists","settings","favorites"]
+    m.menu = ["Live TV","Movies","Series","Favorites","Search","Downloads","Recordings","Playlists","Settings"]
+    m.sections = ["live","movies","series","favorites","search","downloads","recordings","playlists","settings"]
     m.generation = 0
     m.nextRequest = 0
     m.menuIndex = 0
@@ -18,6 +18,9 @@ sub init()
     m.categories = {live:[],movies:[],series:[]}
     m.loaded = {}
     m.category = {live:"all",movies:"all",series:"all"}
+    m.guideCategory = invalid
+    m.guideRows = []
+    m.categoryCursor = 0
     m.epg = {}
     m.epgLoaded = {}
     m.epgQueue = []
@@ -126,9 +129,12 @@ function activePlaylist() as object
     return m.store.playlists[m.store.active]
 end function
 
-sub activatePlaylist(index as integer)
+sub activatePlaylist(index as integer, parsedPlaylist = invalid as dynamic)
     stopPlayback()
     cancelCatalog()
+    if m.liveCategoryTask <> invalid then m.liveCategoryTask.control = "stop"
+    m.liveCategoryTask = invalid
+    m.channelError = ""
     if m.epgTask <> invalid then m.epgTask.control = "stop"
     m.epgTask = invalid
     cancelJobs()
@@ -144,28 +150,130 @@ sub activatePlaylist(index as integer)
     m.items = {live:[],movies:[],series:[]}
     m.categories = {live:[],movies:[],series:[]}
     m.loaded = {}
+    m.guideCategory = invalid
+    m.guideRows = []
+    m.categoryCursor = 0
     m.epg = {}
     m.epgLoaded = {}
     m.epgQueue = []
     m.category = {live:"all",movies:"all",series:"all"}
     m.epgUrl = ""
+    resetXmltvCache()
     m.mode = "home"
     m.menuIndex = 0
     m.section = "live"
-    m.focus = "rail"
+    m.focus = "content"
     m.view = "items"
     m.row = 0
     m.guide.windowStart = int(NowSeconds()/1800)*1800
     m.guide.epg = m.epg
-    renderHome()
-    requestCatalog("live","all")
+    if IsMap(parsedPlaylist) and activePlaylist().type = "m3u"
+        useM3uCatalog(parsedPlaylist)
+        renderHome()
+    else
+        renderHome()
+        requestCatalog("live","all")
+    end if
+end sub
+
+sub useM3uCatalog(data as object)
+    m.items = data.items
+    m.categories = data.categories
+    if m.epgUrl <> data.epgUrl then resetXmltvCache()
+    m.epgUrl = data.epgUrl
+    m.loaded = {live:"all",movies:"all",series:"all"}
+    m.guideCategory = invalid
 end sub
 
 sub renderRail()
-    ClearGroup(m.rail)
-    for i = 0 to m.menu.count()-1
-        UiButton(m.rail,m.menu[i],0,i*62,198,52,m.focus="rail" and m.menuIndex=i)
+    m.rail.visible = m.focus = "rail" or m.focus = "categories"
+    m.divider.visible = m.rail.visible
+    if not m.rail.visible then return
+    if m.railButtons = invalid or m.rail.getChildCount() <> 9
+        ClearGroup(m.rail)
+        m.railButtons = []
+        for i = 0 to 8
+            button = UiButton(m.rail,"",0,i*57,280,51,false)
+            label = button.getChild(2)
+            label.horizAlign = "left"
+            label.translation = [28,3]
+            label.width = 244
+            label.wrap = true
+            label.numLines = 2
+            UiLabel(button,"•",10,2,16,46,20,"0xFFFFFFFF")
+            m.railButtons.push(button)
+        end for
+    end if
+    first = 0
+    if m.focus = "categories" and m.categoryCursor >= 9 then first = m.categoryCursor-8
+    for i = 0 to 8
+        button = m.railButtons[i]
+        ix = i+first
+        if m.focus = "categories"
+            button.visible = ix < m.sideRows.count()
+            if button.visible
+                row = m.sideRows[ix]
+                title = row.title
+                active = row.id = m.category[m.section]
+                focused = ix = m.categoryCursor
+            end if
+        else
+            button.visible = true
+            title = m.menu[i]
+            active = m.section = m.sections[i]
+            focused = m.menuIndex = i
+        end if
+        if button.visible
+            color = "0x4F2678FF"
+            if active then color = "0x71429BFF"
+            styleButton(button,focused,color)
+            button.getChild(2).text = title
+        end if
     end for
+end sub
+
+function hasCategoryRail() as boolean
+    return m.section = "live" or m.section = "movies" or m.section = "series"
+end function
+
+sub openCategories()
+    m.focus = "categories"
+    m.view = "items"
+    m.sideRows = [{title:"←  Main menu",id:"",type:"root"}]
+    m.sideRows.append(categoryRows(m.section))
+    positionCategoryCursor(m.category[m.section])
+    renderHome()
+end sub
+
+sub positionCategoryCursor(id as string)
+    m.categoryCursor = 0
+    for i = 0 to m.sideRows.count()-1
+        if m.sideRows[i].id = id
+            m.categoryCursor = i
+            return
+        end if
+    end for
+end sub
+
+sub openMainMenu()
+    m.focus = "rail"
+    renderHome()
+end sub
+
+sub enterCategory()
+    row = m.sideRows[m.categoryCursor]
+    if row.type = "root"
+        openMainMenu()
+        return
+    end if
+    m.category[m.section] = row.id
+    m.focus = "content"
+    m.row = 0
+    renderHome()
+    wanted = row.id
+    if wanted = "favorites" then wanted = "all"
+    loaded = FieldText(m.loaded,m.section)
+    if loaded <> "all" and loaded <> wanted then requestCatalog(m.section,wanted)
 end sub
 
 sub renderHome()
@@ -184,30 +292,53 @@ sub renderHome()
     m.subtitle.text = FieldText(activePlaylist(),"name","My playlist")
     m.content.visible = true
     m.guide.visible = false
+    leftEdge = 28
+    if m.focus = "categories" or m.focus = "rail" then leftEdge = 322
+    m.content.translation = [leftEdge,150]
+    m.guide.translation = [leftEdge,142]
+    m.guide.gridWidth = 1252-leftEdge
     renderRail()
     ClearGroup(m.content)
+    m.posterPage = invalid
     if m.section = "live"
         m.title.text = "All channels"
         for each category in categoryRows("live")
             if category.id = m.category.live then m.title.text = category.title
         end for
         m.title.color = "0x39FF88FF"
-        m.title.translation = [268,94]
+        m.title.translation = [leftEdge,95]
+        if m.playerItem <> invalid and leftEdge < 260 then m.title.translation = [260,95]
+        m.title.font.size = 37
         m.subtitle.translation = [478,76]
         m.subtitle.width = 540
         m.subtitle.font.size = 14
         m.content.visible = false
         m.guide.visible = true
-        channels = FilterItems(m.items.live,m.category.live,"")
-        if m.category.live = "favorites" then channels = favoriteItems(m.items.live)
-        m.guide.channels = channels
-        m.guide.epg = m.epg
+        if m.guideCategory = invalid or m.guideCategory <> m.category.live
+            if m.category.live = "all"
+                m.guideRows = m.items.live
+            else if m.category.live = "favorites"
+                m.guideRows = favoriteItems(m.items.live)
+            else
+                m.guideRows = FilterItems(m.items.live,m.category.live,"")
+            end if
+            m.guideCategory = m.category.live
+            m.guide.callFunc("setLineup",m.guideRows)
+        end if
+        if m.catalogTask <> invalid and m.guideRows.count() = 0
+            m.guide.emptyMessage = "Loading channels from your provider…"
+        else if m.channelError <> invalid and m.channelError <> ""
+            m.guide.emptyMessage = m.channelError
+        else
+            m.guide.emptyMessage = "No channels in this category."
+        end if
         m.subtitle.text = "Provider guide · Refresh can take a minute or longer."
         if m.focus = "content" and not m.actions.visible and not m.keyboard.visible and not m.schedule.visible
             m.guide.setFocus(true)
-            m.guide.callFunc("drawGuide")
         end if
-        queueVisibleEpg()
+        m.guide.callFunc("drawGuide")
+        m.epgTimer.control = "stop"
+        m.epgTimer.control = "start"
     else if m.section = "movies" or m.section = "series"
         kind = m.section
         if m.view = "categories"
@@ -260,6 +391,7 @@ sub renderHome()
         m.subtitle.text = "Up to three playlists. Press * on a playlist to remove it."
     else if m.section = "settings"
         m.rows = [
+            {title:"Check for Roku update",type:"setting",key:"rokuUpdate"},
             {title:"Companion address: "+m.store.settings.companion,type:"setting",key:"companion"},
             {title:"Companion pairing token: "+maskedToken(),type:"setting",key:"token"},
             {title:"Live format: "+ucase(m.store.settings.liveFormat),type:"setting",key:"liveFormat"},
@@ -273,7 +405,7 @@ sub renderHome()
             {title:"About RYZOD / Roku compatibility",type:"setting",key:"about"}
         ]
         drawList()
-        m.subtitle.text = "RYZOD Roku 0.3.0"
+        m.subtitle.text = "RYZOD Roku 0.4.0"
     else if m.section = "recordings" or m.section = "downloads"
         m.rows = []
         for each job in m.jobs
@@ -312,11 +444,17 @@ function maskedToken() as string
 end function
 
 sub drawList()
+    if isCatalogGrid() and m.rows.count() > 0
+        if m.row < 0 or m.row >= m.rows.count() then m.row = 0
+        drawCatalogGrid()
+        return
+    end if
     ClearGroup(m.content)
+    m.posterPage = invalid
     count = m.rows.count()
     if m.row < -1 or m.row >= count then m.row = 0
-    if m.mode = "home" and (m.section = "movies" or m.section = "series")
-        text = "Categories · "+m.category[m.section]
+    if m.mode = "home" and (m.view = "seasons" or m.view = "episodes")
+        text = ""
         if m.view = "seasons" then text = "Seasons · Back to series"
         if m.view = "episodes" then text = "Episodes · Back to seasons"
         UiButton(m.content,text,0,0,920,44,m.row=-1 and m.focus="content")
@@ -325,11 +463,8 @@ sub drawList()
         UiLabel(m.content,"No items here yet. Choose a category or refresh.",14,120,900,70,24,"0xBFEFFFFF")
         return
     end if
-    if isCatalogGrid()
-        drawCatalogGrid()
-        return
-    end if
-    first = int(m.row/7)*7
+    first = 0
+    if m.row >= 0 then first = int(m.row/7)*7
     top = 54
     for i = first to first+6
         if i < count
@@ -353,7 +488,11 @@ end sub
 function categoryRows(kind as string) as object
     allTitle = "All"
     if kind = "live" then allTitle = "All channels"
-    result = [{title:allTitle,type:"category",id:"all"},{title:"Favorites",type:"category",id:"favorites"}]
+    if kind = "movies" then allTitle = "All movies"
+    if kind = "series" then allTitle = "All series"
+    result = [{title:allTitle,type:"category",id:"all"}]
+    if kind = "live" then result.unshift({title:"★ Favorites",type:"category",id:"favorites"})
+    if kind <> "live" then result.push({title:"★ Favorites",type:"category",id:"favorites"})
     for each category in m.categories[kind]
         result.push({title:category.title,type:"category",id:category.id})
     end for
@@ -379,6 +518,7 @@ function favoriteTarget(item as object) as object
 end function
 
 sub toggleFavorite(item as object)
+    if m.category.live = "favorites" then m.guideCategory = invalid
     key = ItemKey(activePlaylist(),item)
     if m.store.favorites.doesExist(key)
         m.store.favorites.delete(key)
@@ -396,6 +536,7 @@ sub cancelCatalog()
     if m.catalogTask <> invalid then m.catalogTask.control = "stop"
     m.catalogTask = invalid
     m.catalogId = -1
+    m.catalogRequest = invalid
 end sub
 
 function newRequest(kind as string) as object
@@ -405,6 +546,7 @@ end function
 
 sub startCatalogTask(request as object)
     cancelCatalog()
+    m.catalogRequest = request
     m.catalogId = request.id
     m.catalogTask = createObject("roSGNode","RequestTask")
     m.catalogTask.observeField("response","onCatalogResponse")
@@ -414,17 +556,40 @@ sub startCatalogTask(request as object)
 end sub
 
 sub requestCatalog(kind as string, category as string)
+    if m.catalogTask <> invalid and IsMap(m.catalogRequest)
+        if m.catalogRequest.kind = "catalog" and m.catalogRequest.mediaKind = kind and m.catalogRequest.category = category then return
+    end if
+    if kind = "live"
+        m.channelError = ""
+        if activePlaylist().type = "xtream" and m.categories.live.count() = 0 and m.liveCategoryTask = invalid
+            categoryRequest = newRequest("liveCategories")
+            m.liveCategoryId = categoryRequest.id
+            m.liveCategoryTask = createObject("roSGNode","RequestTask")
+            m.liveCategoryTask.observeField("response","onLiveCategories")
+            m.liveCategoryTask.request = categoryRequest
+            m.liveCategoryTask.control = "run"
+        end if
+    end if
     request = newRequest("catalog")
     request.mediaKind = kind
     request.category = category
     startCatalogTask(request)
+    if kind = "live" and m.section = "live" and m.guideRows.count() = 0
+        m.guide.emptyMessage = "Loading channels from your provider…"
+        m.guide.callFunc("drawGuide")
+    end if
 end sub
 
 sub onCatalogResponse(event as object)
     response = event.getData()
     if not ResponseMatches(response,m.generation,m.catalogId) then return
     m.catalogTask = invalid
+    m.catalogRequest = invalid
     if not response.ok
+        if response.kind = "catalog" and m.section = "live"
+            m.channelError = response.error
+            renderHome()
+        end if
         m.status.text = response.error
         if m.mode = "login" then renderLogin()
         return
@@ -432,7 +597,7 @@ sub onCatalogResponse(event as object)
     if response.kind = "connect"
         if m.store.playlists.count() >= 3 then return
         m.store.playlists.push(m.draft)
-        if saveStore() then activatePlaylist(m.store.playlists.count()-1)
+        if saveStore() then activatePlaylist(m.store.playlists.count()-1,response.data)
         return
     end if
     if response.kind = "episodes"
@@ -443,28 +608,18 @@ sub onCatalogResponse(event as object)
     end if
     data = response.data
     if activePlaylist().type = "m3u"
-        m.items.live = []
-        m.items.movies = []
-        m.categories.live = []
-        m.categories.movies = []
-        seen = {live:{},movies:{}}
-        for each item in data.items
-            m.items[item.kind].push(item)
-            if not seen[item.kind].doesExist(item.category)
-                seen[item.kind][item.category] = true
-                m.categories[item.kind].push({id:item.category,title:item.category})
-            end if
-        end for
-        m.epgUrl = data.epgUrl
-        m.loaded.live = "all"
-        m.loaded.movies = "all"
-        m.loaded.series = "all"
+        useM3uCatalog(data)
     else
         kind = data.mediaKind
         m.items[kind] = data.items
-        m.categories[kind] = data.categories
+        if kind <> "live" or data.categories.count() > 0 then m.categories[kind] = data.categories
         m.loaded[kind] = data.category
     end if
+    if activePlaylist().type = "m3u" or data.mediaKind = "live"
+        m.guideCategory = invalid
+        m.channelError = ""
+    end if
+    if m.focus = "categories" then refreshSideRows()
     m.status.text = ""
     if m.mode = "home" then renderHome()
     if m.section = "favorites" and m.view = "items" then loadFavoriteCatalogs()
@@ -483,7 +638,10 @@ end sub
 
 sub selectSection(index as integer)
     m.wantResults = false
-    cancelCatalog()
+    if m.catalogTask = invalid then m.catalogId = -1
+    if IsMap(m.catalogRequest)
+        if m.catalogRequest.kind <> "catalog" or m.catalogRequest.mediaKind <> m.sections[index] then cancelCatalog()
+    end if
     m.menuIndex = index
     m.section = m.sections[index]
     m.focus = "content"
@@ -509,6 +667,8 @@ sub showLoginTypes()
     m.shell.visible = true
     m.title.text = "Let's set up your playlist"
     m.subtitle.text = "Choose how your provider gave you access."
+    m.rail.visible = true
+    m.content.translation = [322,150]
     ClearGroup(m.rail)
     UiLabel(m.rail,"TV made simple",0,0,190,70,20,"0x49E8FFFF")
     m.rows = [{title:"Username & password (Xtream)",type:"xtream"},{title:"Playlist link (M3U)",type:"m3u"}]
@@ -617,7 +777,7 @@ sub restoreFocus()
     if m.mode = "login" or m.mode = "loginType" or m.mode = "diagnostics"
         m.content.setFocus(true)
     else if m.fullscreen
-        m.top.setFocus(true)
+        m.playerInput.setFocus(true)
     else if m.mode = "home" and m.section = "live" and m.focus = "content" and m.guide.visible
         m.guide.setFocus(true)
         m.guide.callFunc("drawGuide")
@@ -629,6 +789,7 @@ end sub
 
 sub openActions(title as string, description as string, actions as object, context as string)
     m.actionContext = context
+    m.actions.showUpdateCode = context = "update"
     m.actions.title = title
     m.actions.description = description
     m.actions.actions = actions
@@ -698,7 +859,6 @@ end sub
 
 sub onGuideSelected(event as object)
     value = event.getData()
-    m.guide.selectedIndex = value.index
     m.actionProgram = value.program
     m.actionItem = value.channel
     if value.watch = true
@@ -716,20 +876,18 @@ end sub
 sub onGuideCommand(event as object)
     command = event.getData()
     if command = "rail"
-        m.focus = "rail"
-        m.top.setFocus(true)
-        renderRail()
-        m.guide.callFunc("drawGuide")
+        openMainMenu()
     else if command = "categories"
-        m.focus = "content"
-        m.rows = categoryRows("live")
-        m.view = "categories"
-        m.row = 0
-        m.guide.visible = false
-        m.content.visible = true
-        drawList()
-        m.top.setFocus(true)
+        openCategories()
+    else if command = "reload"
+        wanted = m.category.live
+        if wanted = "favorites" then wanted = "all"
+        requestCatalog("live",wanted)
     else if command = "refresh"
+        if m.epgTask <> invalid then m.epgTask.control = "stop"
+        m.epgTask = invalid
+        m.epgId = -1
+        resetXmltvCache()
         m.epgLoaded = {}
         m.epgQueue = []
         m.status.text = "Updating guide from your provider. This may take one minute or longer."
@@ -742,14 +900,15 @@ sub onGuideCommand(event as object)
 end sub
 
 sub queueVisibleEpg()
-    if m.mode <> "home" or m.section <> "live" then return
+    if m.mode <> "home" or m.section <> "live" or m.fullscreen then return
     visible = m.guide.callFunc("visibleChannels")
     if not IsList(visible) then return
+    publishVisibleEpg()
     m.epgQueue = []
     ' Focused row first; remaining visible rows follow without blocking navigation.
     focused = m.guide.selectionChanged
-    if focused >= 0 and focused < m.guide.channels.count()
-        channel = m.guide.channels[focused]
+    if focused >= 0 and focused < m.guideRows.count()
+        channel = m.guideRows[focused]
         if not m.epgLoaded.doesExist(channel.id) then m.epgQueue.push(channel)
     end if
     for each channel in visible
@@ -759,6 +918,7 @@ sub queueVisibleEpg()
 end sub
 
 sub nextEpg()
+    if m.fullscreen or m.section <> "live" then return
     if m.epgTask <> invalid then return
     while m.epgQueue.count() > 0
         channel = m.epgQueue.shift()
@@ -767,6 +927,18 @@ sub nextEpg()
             request.channelId = channel.id
             request.epgId = FieldText(channel,"epgId")
             request.epgUrl = m.epgUrl
+            if activePlaylist().type = "m3u"
+                if m.epgUrl = "" then return
+                request.kind = "xmltvPage"
+                request.channels = [{id:channel.id,epgId:request.epgId}]
+                for each pending in m.epgQueue
+                    if pending.id <> channel.id and not m.epgLoaded.doesExist(pending.id)
+                        request.channels.push({id:pending.id,epgId:FieldText(pending,"epgId")})
+                    end if
+                end for
+                m.epgQueue = []
+                request.cachePath = m.xmltvCache
+            end if
             m.epgId = request.id
             m.epgTask = createObject("roSGNode","RequestTask")
             m.epgTask.observeField("response","onEpgResponse")
@@ -781,19 +953,46 @@ sub onEpgResponse(event as object)
     response = event.getData()
     if not ResponseMatches(response,m.generation,m.epgId) then return
     m.epgTask = invalid
-    m.epgLoaded[response.channelId] = NowSeconds()
-    if response.ok
-        if response.data.count() > 0 or not m.epg.doesExist(response.channelId)
-            m.epg[response.channelId] = response.data
-        end if
-        m.guide.epg = m.epg
+    if response.kind = "xmltvPage" and response.ok
+        for each id in response.data
+            cacheChannelGuide(id,response.data[id])
+        end for
+    else if response.ok
+        cacheChannelGuide(response.channelId,response.data)
     else
         m.status.text = "Guide refresh couldn't finish. Previous guide kept. "+response.error
     end if
+    if m.section = "live" and not m.fullscreen and response.ok then publishVisibleEpg()
     nextEpg()
 end sub
 
+sub resetXmltvCache()
+    if m.xmltvCache <> invalid
+        fs = createObject("roFileSystem")
+        if fs.exists(m.xmltvCache) then deleteFile(m.xmltvCache)
+    end if
+    m.xmltvCache = "tmp:/ryzod-guide-"+createObject("roDeviceInfo").getRandomUUID()+".xml"
+end sub
+
+sub cacheChannelGuide(channelId as string,programs as object)
+    if m.epgLoaded.count() >= 96 and not m.epgLoaded.doesExist(channelId)
+        oldest = ""
+        oldestTime = NowSeconds()+1
+        for each id in m.epgLoaded
+            if m.epgLoaded[id] < oldestTime
+                oldestTime = m.epgLoaded[id]
+                oldest = id
+            end if
+        end for
+        m.epgLoaded.delete(oldest)
+        m.epg.delete(oldest)
+    end if
+    m.epgLoaded[channelId] = NowSeconds()
+    if programs.count() > 0 or not m.epg.doesExist(channelId) then m.epg[channelId] = programs
+end sub
+
 sub startPlayback(item as object, fullscreen as boolean)
+    m.autoRetuned = false
     if item.kind <> "downloads" and item.kind <> "recordings" and hasCompanion()
         if m.playerItem <> invalid
             if m.playerItem.url = item.url and m.leaseExpires > NowSeconds() and (m.video.state = "playing" or m.video.state = "paused" or m.video.state = "buffering")
@@ -830,7 +1029,7 @@ sub playAuthorized(item as object, fullscreen as boolean)
         content.title = item.title
         content.streamFormat = item.format
         content.httpCertificatesFile = "common:/certs/ca-bundle.crt"
-        content.httpHeaders = ["User-Agent: RYZOD-Roku/0.2.0"]
+        content.httpHeaders = ["User-Agent: RYZOD-Roku/0.4.0"]
         if FieldText(item,"agent") <> "" then content.httpHeaders = ["User-Agent: "+item.agent]
         if item.kind = "recordings" or item.kind = "downloads"
             content.httpHeaders = ["Authorization: Bearer "+m.store.settings.token]
@@ -851,6 +1050,9 @@ sub playAuthorized(item as object, fullscreen as boolean)
         m.video.content = content
         m.video.control = "play"
         m.bufferTicks = 0
+        m.lastLivePosition = invalid
+        m.seenPositionAdvance = false
+        m.stalledTicks = 0
     end if
     m.fullscreen = fullscreen
     if fullscreen
@@ -859,15 +1061,16 @@ sub playAuthorized(item as object, fullscreen as boolean)
         m.video.width = 1280
         m.video.height = 720
         m.video.visible = true
-        m.top.setFocus(true)
-        showMini()
+        m.playerInput.visible = true
+        m.playerInput.setFocus(true)
+        if item.kind = "live" then hideMini() else showMini()
     else
         setPreview()
     end if
 end sub
 
 sub setPreview()
-    if m.playerItem <> invalid
+    if m.playerItem <> invalid and m.section <> "search"
         if m.playerItem.kind = "live" and m.video.state <> "stopped"
             m.video.translation = [28,18]
             m.video.width = 205
@@ -880,6 +1083,8 @@ sub setPreview()
 end sub
 
 sub returnFromPlayback()
+    if m.section = "search" then m.searchActivity = NowSeconds()
+    m.playerInput.visible = false
     hideMini()
     m.fullscreen = false
     if m.playerItem <> invalid
@@ -914,6 +1119,7 @@ sub saveResume()
 end sub
 
 sub stopPlayback()
+    m.playerInput.visible = false
     saveResume()
     m.video.control = "stop"
     releasePlaybackLease()
@@ -946,7 +1152,7 @@ sub onVideoState()
 end sub
 
 sub onPlaybackTick()
-    if m.query <> "" and not m.keyboard.visible and m.top.dialog = invalid and NowSeconds()-m.searchActivity >= 180
+    if m.query <> "" and not m.fullscreen and not m.keyboard.visible and m.top.dialog = invalid and NowSeconds()-m.searchActivity >= 180
         m.query = ""
         m.wantResults = false
         if m.mode = "home" and m.section = "search" and m.view = "items" and not m.fullscreen and not m.actions.visible
@@ -966,8 +1172,28 @@ sub onPlaybackTick()
         end if
         if m.playTicks mod 3 = 0 then requestPlaybackLease()
     end if
-    if m.video.state = "buffering"
+    isLive = m.playerItem.kind = "live"
+    if isLive and m.video.state = "playing"
+        position = m.video.position
+        if m.lastLivePosition <> invalid and position <> m.lastLivePosition then m.seenPositionAdvance = true
+        if m.seenPositionAdvance = true and position = m.lastLivePosition
+            m.stalledTicks++
+        else
+            m.stalledTicks = 0
+        end if
+        m.lastLivePosition = position
+    else
+        m.stalledTicks = 0
+        m.lastLivePosition = invalid
+        m.seenPositionAdvance = false
+    end if
+    if m.video.state = "buffering" or (isLive and m.stalledTicks >= 15)
         m.bufferTicks = m.bufferTicks+1
+        if isLive and m.autoRetuned <> true and (m.bufferTicks >= 15 or m.stalledTicks >= 15)
+            retryLive()
+            m.autoRetuned = true
+            return
+        end if
         if m.bufferTicks >= 40
             m.retryItem = m.playerItem
             stopPlayback()
@@ -978,7 +1204,7 @@ sub onPlaybackTick()
         m.bufferTicks = 0
     end if
     if m.playTicks mod 30 = 0 then saveResume()
-    if m.fullscreen and m.mini.visible then drawMini()
+    if m.fullscreen and m.mini.visible and m.playTicks mod 3 = 0 then drawMini()
 end sub
 
 sub showMini()
@@ -1050,6 +1276,8 @@ sub drawMini()
     if m.video.state = "paused" then pauseLabel = "Play"
     m.miniActions = [{id:"pausePlay",title:pauseLabel}]
     if m.playerItem.kind = "live"
+        m.miniActions.push({id:"guide",title:"Guide"})
+        m.miniActions.push({id:"retune",title:"Retry channel"})
         if m.video.state = "paused" or m.video.pauseBufferEnd-m.video.pauseBufferPosition > 1 then m.miniActions.push({id:"returnLive",title:"End pause"})
         m.miniActions.push({id:"rewind",title:"Rewind"})
         m.miniActions.push({id:"forward",title:"Forward"})
@@ -1064,9 +1292,11 @@ sub drawMini()
     m.miniActions.push({id:"stopPlay",title:"Stop"})
     m.miniActions.push({id:"close",title:"Close"})
     if m.miniIndex >= m.miniActions.count() then m.miniIndex = 0
-    width = 1208/m.miniActions.count()
-    for i = 0 to m.miniActions.count()-1
-        UiButton(m.mini,m.miniActions[i].title,36+i*width,637,width-6,52,m.miniIndex=i and m.timelineFocus <> true)
+    width = 236
+    first = int(m.miniIndex/5)*5
+    for i = first to first+4
+        if i >= m.miniActions.count() then exit for
+        UiButton(m.mini,m.miniActions[i].title,36+(i-first)*width,637,width-8,52,m.miniIndex=i and m.timelineFocus <> true)
     end for
 end sub
 
@@ -1322,7 +1552,7 @@ sub onActionSelected(event as object)
         stopPlayback()
         renderHome()
     else if id = "settings"
-        selectSection(7)
+        selectSection(8)
     else if id = "exit"
         stopPlayback()
         m.top.exitRequested = true
@@ -1347,7 +1577,7 @@ sub selectRow()
         end if
         return
     end if
-    if m.rows.count() = 0 then return
+    if m.row < 0 or m.row >= m.rows.count() then return
     row = m.rows[m.row]
     kind = FieldText(row,"type")
     if m.mode = "loginType"
@@ -1417,7 +1647,14 @@ sub selectRow()
 end sub
 
 sub editSetting(key as string)
-    if key = "companion" or key = "token"
+    if key = "rokuUpdate"
+        if m.updateTask <> invalid then return
+        m.status.text = "Checking for a newer Roku build…"
+        m.updateTask = createObject("roSGNode","RequestTask")
+        m.updateTask.observeField("response","onUpdateChecked")
+        m.updateTask.request = {kind:"rokuUpdate",id:0,generation:0}
+        m.updateTask.control = "run"
+    else if key = "companion" or key = "token"
         title = "Companion address (http://computer-ip:8787)"
         if key = "token" then title = "Companion pairing token"
         editText("setting",key,title,m.store.settings[key],key="token")
@@ -1458,7 +1695,7 @@ sub editSetting(key as string)
     else if key = "reload"
         activatePlaylist(m.store.active)
     else if key = "about"
-        openActions("RYZOD Media Player","Roku 0.3.0. Content comes from your own provider. Native pause length and codecs depend on Roku/stream. Saved DVR and downloads need the optional companion. Developer updates are sideloaded ZIPs.",[{id:"close",title:"Close"}],"about")
+        openActions("RYZOD Media Player","Roku 0.4.0. Content comes from your own provider. Native pause length and codecs depend on Roku/stream. Saved DVR and downloads need the optional companion. Developer updates are sideloaded ZIPs.",[{id:"close",title:"Close"}],"about")
     end if
 end sub
 
@@ -1479,7 +1716,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return false
         end if
     end if
-    if m.mode = "home" and m.section = "search" then m.searchActivity = NowSeconds()
+    if m.mode = "home" and m.section = "search" and not m.fullscreen then m.searchActivity = NowSeconds()
     if m.fullscreen
         if key = "back"
             if m.mini.visible
@@ -1527,7 +1764,9 @@ function onKeyEvent(key as string, press as boolean) as boolean
                 drawMini()
             end if
         else if key = "OK"
-            if not m.mini.visible
+            if not m.mini.visible and m.playerItem.kind = "live"
+                showPlayingChannelInGuide()
+            else if not m.mini.visible
                 showMini()
             else
                 action = m.miniActions[m.miniIndex].id
@@ -1538,6 +1777,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
                     m.playerItem = invalid
                     m.video.control = "stop"
                     startPlayback(item,true)
+                else if action = "guide"
+                    showPlayingChannelInGuide()
+                else if action = "retune"
+                    retryLive()
                 else if action = "previous"
                     if m.previousChannel <> invalid then startPlayback(m.previousChannel,true)
                 else if action = "record"
@@ -1567,8 +1810,22 @@ function onKeyEvent(key as string, press as boolean) as boolean
         end if
         return true
     end if
+    if m.mode = "home" and m.focus = "categories"
+        if key = "left" or key = "back"
+            openMainMenu()
+        else if key = "right" or key = "OK"
+            enterCategory()
+        else if key = "up" or key = "down"
+            delta = 1
+            if key = "up" then delta = -1
+            m.categoryCursor = WrapIndex(m.categoryCursor+delta,m.sideRows.count())
+            renderRail()
+        else
+            return false
+        end if
+        return true
+    end if
     if key = "back"
-        cancelCatalog()
         if m.mode = "diagnostics"
             closeDiagnostics()
         else if m.mode = "login"
@@ -1593,14 +1850,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
             m.view = "items"
             m.row = 0
             renderHome()
-        else if m.focus = "content" and (m.section = "movies" or m.section = "series")
-            m.view = "categories"
-            m.row = 0
-            renderHome()
+        else if m.focus = "content" and hasCategoryRail()
+            openCategories()
         else if m.focus = "content"
-            m.focus = "rail"
-            renderRail()
-            drawList()
+            openMainMenu()
         else
             showExit()
         end if
@@ -1615,6 +1868,7 @@ function onKeyEvent(key as string, press as boolean) as boolean
             renderRail()
         else if key = "right" or key = "OK"
             selectSection(m.menuIndex)
+            if hasCategoryRail() then openCategories()
         else if key = "play" and m.playerItem <> invalid
             startPlayback(m.playerItem,true)
         else
@@ -1623,20 +1877,22 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
     if key = "left" and m.mode = "home"
-        if isCatalogGrid() and m.row > 0 and m.row mod 3 <> 0
+        if isCatalogGrid() and m.row > 0 and m.row mod 5 <> 0
             m.row = m.row-1
             drawList()
+        else if hasCategoryRail()
+            openCategories()
         else
-            m.focus = "rail"
-            m.top.setFocus(true)
-            renderRail()
-            drawList()
+            openMainMenu()
         end if
     else if key = "up"
-        if (m.section = "movies" or m.section = "series") and m.row = 0
+        if isCatalogGrid() and m.row < 5
+            openCategories()
+            return true
+        else if (m.view = "episodes" or m.view = "seasons") and m.row = 0
             m.row = -1
         else if isCatalogGrid()
-            if m.row < 3 then m.row = -1 else m.row = m.row-3
+            m.row = m.row-5
         else
             m.row = WrapIndex(m.row-1,m.rows.count())
         end if
@@ -1645,7 +1901,8 @@ function onKeyEvent(key as string, press as boolean) as boolean
         if m.row = -1
             m.row = 0
         else if isCatalogGrid()
-            m.row = WrapIndex(m.row+3,m.rows.count())
+            if m.row+5 < m.rows.count() then m.row = m.row+5 else m.row = m.rows.count()-1
+            if m.row < 0 then m.row = 0
         else
             m.row = WrapIndex(m.row+1,m.rows.count())
         end if
@@ -1664,10 +1921,8 @@ function onKeyEvent(key as string, press as boolean) as boolean
             end if
         else if m.section = "series" and m.view <> "items" and m.selectedSeries <> invalid
             openActions(m.selectedSeries.title,"Save this series as a favorite.",[{id:"seriesFavorite",title:"Favorite / unfavorite"},{id:"close",title:"Close"}],"seriesFavorite")
-        else if m.section = "movies" or m.section = "series"
-            m.view = "categories"
-            m.row = 0
-            renderHome()
+        else if hasCategoryRail()
+            openCategories()
         end if
     else
         return false
@@ -1685,27 +1940,33 @@ function isCatalogGrid() as boolean
 end function
 
 sub drawCatalogGrid()
-    first = 0
-    if m.row >= 0 then first = int(m.row/9)*9
-    for i = first to first+8
-        if i < m.rows.count()
+    first = int(m.row/10)*10
+    if m.posterPage <> first
+        ClearGroup(m.content)
+        m.posterPage = first
+        m.posterButtons = []
+        width = int(m.guide.gridWidth/5)
+        for i = first to first+9
+            if i >= m.rows.count() then exit for
             item = m.rows[i]
-            x = ((i-first) mod 3)*310
-            y = 58+int((i-first)/3)*146
-            focused = m.focus="content" and m.row=i
-            UiButton(m.content,"",x,y,298,134,focused)
+            x = ((i-first) mod 5)*width
+            y = int((i-first)/5)*245
+            card = UiButton(m.content,"",x,y,width-8,237,false)
             icon = FieldText(item,"icon")
-            if icon <> "" then UiPoster(m.content,icon,x+8,y+9,78,115)
-            color = "0xF2F3F5FF"
-            if focused then color = "0x49E8FFFF"
+            if icon <> "" then UiPoster(card,icon,6,5,width-20,181)
             title = item.title
             if isFavorite(item) then title = "★ "+title
-            text = UiLabel(m.content,title,x+96,y+10,190,114,20,color)
-            text.wrap = true
-            text.numLines = 4
-        end if
+            label = UiLabel(card,title,10,188,width-28,43,17)
+            label.wrap = true
+            label.numLines = 2
+            m.posterButtons.push(card)
+        end for
+        m.posterStatus = UiLabel(m.content,"",8,492,920,30,17,"0xBFEFFFFF")
+    end if
+    for i = 0 to m.posterButtons.count()-1
+        styleButton(m.posterButtons[i],m.focus="content" and i+first=m.row)
     end for
-    UiLabel(m.content,(m.row+1).toStr()+" / "+m.rows.count().toStr()+"  ·  * Categories · Back to categories",8,484,900,26,17,"0xBFEFFFFF")
+    m.posterStatus.text = (m.row+1).toStr()+" / "+m.rows.count().toStr()+"  ·  Left for categories"
 end sub
 
 sub cancelJobs()
@@ -1941,4 +2202,84 @@ sub loadFavoriteCatalogs()
             end for
         end if
     end for
+end sub
+
+
+sub publishVisibleEpg()
+    visible = m.guide.callFunc("visibleChannels")
+    if not IsList(visible) then return
+    schedules = {}
+    for each channel in visible
+        if m.epg.doesExist(channel.id) then schedules[channel.id] = m.epg[channel.id]
+    end for
+    m.guide.epg = schedules
+end sub
+
+sub showPlayingChannelInGuide()
+    item = m.playerItem
+    if item = invalid then return
+    m.fullscreen = false
+    m.playerInput.visible = false
+    hideMini()
+    if m.section <> "live" then m.category.live = "all"
+    selectSection(0)
+    for i = 0 to m.guideRows.count()-1
+        if m.guideRows[i].id = item.id
+            m.guide.selectedIndex = i
+            exit for
+        end if
+    end for
+    restoreFocus()
+end sub
+
+sub retryLive()
+    item = m.playerItem
+    if item = invalid then return
+    fullscreen = m.fullscreen
+    m.video.control = "stop"
+    m.playerItem = invalid
+    startPlayback(item,fullscreen)
+end sub
+
+sub onLiveCategories(event as object)
+    response = event.getData()
+    if not ResponseMatches(response,m.generation,m.liveCategoryId) then return
+    m.liveCategoryTask = invalid
+    if not response.ok then return
+    m.categories.live = response.data
+    if m.mode = "home" and m.section = "live" and not m.fullscreen
+        if m.focus = "categories" then refreshSideRows()
+        renderHome()
+    end if
+end sub
+
+sub refreshSideRows()
+    cursorId = m.sideRows[m.categoryCursor].id
+    m.sideRows = [{title:"←  Main menu",id:"",type:"root"}]
+    m.sideRows.append(categoryRows(m.section))
+    positionCategoryCursor(cursorId)
+end sub
+
+sub onUpdateChecked(event as object)
+    m.updateTask = invalid
+    if m.mode <> "home" or m.section <> "settings" or m.fullscreen then return
+    result = event.getData()
+    if not result.ok
+        m.status.text = result.error
+        return
+    end if
+    installed = createObject("roAppInfo").getVersion()
+    latest = result.data.version
+    message = "Installed "+installed+"  ·  Latest "+latest+"."
+    if RokuVersionNumber(latest) > RokuVersionNumber(installed)
+        message = message+" Scan the code with your phone for the ZIP, then upload it to the Roku installer and choose Replace."
+    else
+        message = message+" Your Roku build is current."
+    end if
+    if m.keyboard.visible or m.actions.visible or m.focus <> "content"
+        m.status.text = message
+        return
+    end if
+    m.status.text = ""
+    openActions("RYZOD Roku update",message,[{id:"close",title:"Close"}],"update")
 end sub

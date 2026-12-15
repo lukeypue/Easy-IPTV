@@ -14,13 +14,14 @@
    <Label id="title" translation="[268,28]" width="620" height="54" font="font:LargeBoldSystemFont" color="0xF2F3F5FF" />
    <Label id="subtitle" translation="[268,86]" width="620" height="42" font="font:SmallSystemFont" color="0xBFEFFFFF" />
    <Label id="clock" translation="[1040,105]" width="200" height="40" horizAlign="right" font="font:SmallSystemFont" color="0xBFEFFFFF" />
-   <Rectangle translation="[245,130]" width="2" height="542" color="0xFFFFFFFF" />
+   <Rectangle id="divider" translation="[308,138]" width="2" height="542" color="0xFFFFFFFF" />
    <Group id="rail" translation="[28,144]" />
    <Group id="content" focusable="true" translation="[268,150]" />
    <RyzodGuide id="guide" translation="[268,142]" visible="false" />
    <Label id="status" translation="[268,664]" width="950" height="38" font="font:SmallestSystemFont" color="0xBFEFFFFF" />
   </Group>
   <Video id="video" visible="false" width="1280" height="720" enableUI="false" />
+  <Group id="playerInput" focusable="true" visible="false" />
   <Group id="mini" visible="false" />
   <RyzodSchedule id="schedule" visible="false" />
   <RyzodKeyboard id="keyboard" visible="false" />

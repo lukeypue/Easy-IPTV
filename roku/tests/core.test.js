@@ -144,3 +144,9 @@ expect(DiagnosticOrigin("user:password@example.org")="","reject embedded credent
 expect(DiagnosticOrigin("example.org:8090")="https://example.org:8090","custom port")
 expect(DiagnosticOrigin("https://example.org:99999")="","invalid port")
 `);
+
+check('Roku update checks compare only numeric three-part Roku versions',`
+expect(RokuVersionNumber("0.10.0")>RokuVersionNumber("0.4.9"),"minor version")
+expect(RokuVersionNumber("0.4.1")>RokuVersionNumber("0.4.0"),"build")
+expect(RokuVersionNumber("5.00")<0 and RokuVersionNumber("nightly")<0,"unrelated tags")
+`);
