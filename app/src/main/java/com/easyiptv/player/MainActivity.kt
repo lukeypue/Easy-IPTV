@@ -3138,6 +3138,34 @@ object Playback {
     // Decoder counters track rendered output, not screenshots or screen pixels.
     private val videoHealth = VideoHealthMonitor()
     private val liveProgress = LiveProgressMonitor()
+    private var rebuffers = LiveRebufferMonitor()
+    internal val rebufferRefreshCount get() = if (liveMode) rebuffers.refreshCount else 0
+
+    private fun canRefreshLive(p: ExoPlayer): Boolean =
+        player === p && liveMode && simpleRaw && directPlaybackAdvanced && !Timeshift.active &&
+            !pausePreparing && !backgroundSuspended && p.playWhenReady && !streamDeadC.value &&
+            p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+            (p.duration == C.TIME_UNSET || p.isCurrentWindowLive) &&
+            p.currentMediaItem?.localConfiguration?.uri?.scheme in listOf("http", "https") &&
+            visibleVideoView(p) != null && queue.isNotEmpty() && retriesP < 6
+
+    private fun observeLiveBuffering(p: ExoPlayer) {
+        if (!canRefreshLive(p)) {
+            if (directPlaybackAdvanced) rebuffers.clearObservation()
+            return
+        }
+        if (!rebuffers.buffering(android.os.SystemClock.elapsedRealtime())) return
+        val generation = playbackGen
+        // Finish dispatching the player event before replacing its source.
+        videoHealthHandler.post {
+            if (generation != playbackGen || !canRefreshLive(p) ||
+                p.playbackState != Player.STATE_BUFFERING) return@post
+            rebuffers.refreshed(android.os.SystemClock.elapsedRealtime())
+            retriesP++
+            StabilityCore.note("live_repeated_buffering refresh=$rebufferRefreshCount buffered=${p.totalBufferedDuration}")
+            zapTo(currentIdxC.intValue, preserveDirect = true)
+        }
+    }
     private var directPlaybackAdvanced = false
     private var alternatePlaylist: String? = null
     private var triedFreshFeed = false
@@ -3289,6 +3317,7 @@ object Playback {
     }
 
     private fun stopVideoHealthWatchdog() {
+        rebuffers.clearObservation()
         videoHealthRunning = false
         videoHealthHandler.removeCallbacks(videoHealthTick)
         resetVideoObservation()
@@ -3545,7 +3574,10 @@ object Playback {
                 playStateC.intValue = playbackState
                 if (liveMode) StabilityCore.note("live_state state=$playbackState requested=${p.playWhenReady} suppression=${p.playbackSuppressionReason} pos=${p.currentPosition} buffered=${p.totalBufferedDuration} frames=${p.videoDecoderCounters?.renderedOutputBufferCount}")
                 if (liveMode && p.playWhenReady && !backgroundSuspended) startVideoHealthWatchdog()
-                if (playbackState == Player.STATE_BUFFERING) noteBufferingStarted()
+                if (playbackState == Player.STATE_BUFFERING) {
+                    noteBufferingStarted()
+                    if (liveMode) observeLiveBuffering(p)
+                }
                 if (playbackState == Player.STATE_READY) {
                     // READY can describe an advancing audio clock with a stuck
                     // picture. Live retries reset only after actual video progress.
@@ -3567,6 +3599,7 @@ object Playback {
             }
 
             override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) rebuffers.clearObservation()
                 if (liveMode) StabilityCore.note("live_suppression reason=$playbackSuppressionReason requested=${p.playWhenReady}")
             }
 
@@ -3578,10 +3611,14 @@ object Playback {
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo,
                                                  newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) rebuffers.clearObservation()
                 resetVideoObservation()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && liveMode && simpleRaw && !Timeshift.active) {
+                    rebuffers.playing(android.os.SystemClock.elapsedRealtime())
+                }
                 if (p.playWhenReady && (liveMode || isPlaying)) startVideoHealthWatchdog()
                 else stopVideoHealthWatchdog()
             }
@@ -4039,6 +4076,7 @@ object Playback {
 
     fun zapTo(idx: Int, preserveDirect: Boolean = false, startPlaying: Boolean = if (preserveDirect) player?.playWhenReady ?: true else true) {
         if (backgroundSuspended) return
+        if (preserveDirect) rebuffers.clearObservation() else rebuffers = LiveRebufferMonitor()
         // A viewer-initiated channel change always gets a fresh attempt at the
         // selected mode. Only an INTERNAL retry is allowed to preserve the
         // current-channel direct-rescue state. This prevents a hidden rescue

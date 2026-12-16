@@ -125,7 +125,8 @@ internal fun StreamHealthDialog(onClose: () -> Unit) {
                         "$size$fps • ${video.sampleMimeType ?: "Codec unknown"}"
                     } else "Video format not known yet",
                     drops = if (sampled) "$dropped dropped / ${dropped + rendered} frames in the last sample" else "Measuring…",
-                    stalls = stats?.let { String.format(Locale.US, "%d interruptions • %.1f seconds stalled", it.totalRebufferCount, it.totalRebufferTimeMs / 1000.0) } ?: "Measuring…",
+                    stalls = (stats?.let { String.format(Locale.US, "%d interruptions • %.1f seconds stalled", it.totalRebufferCount, it.totalRebufferTimeMs / 1000.0) } ?: "Measuring…") +
+                        if (Playback.rebufferRefreshCount > 0) " • Channel refreshes: ${Playback.rebufferRefreshCount}" else "",
                     status = when {
                         error != null -> "Playback error ${error.errorCode}"
                         !player.playWhenReady -> "Paused"
